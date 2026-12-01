@@ -14,10 +14,31 @@
     "tag": "BEAT"
   },
   {
+    "file": "666one.mp3",
+    "title": "666_0N3",
+    "year": 2026,
+    "dur": 92,
+    "tag": "BEAT"
+  },
+  {
+    "file": "Aleale2.mp3",
+    "title": "AL3AL32",
+    "year": 2026,
+    "dur": 55,
+    "tag": "BEAT"
+  },
+  {
     "file": "CR0WNNN.mp3",
     "title": "CR0WNNN",
     "year": 2026,
     "dur": 117,
+    "tag": "BEAT"
+  },
+  {
+    "file": "divine.mp3",
+    "title": "D1V1N3",
+    "year": 2026,
+    "dur": 151,
     "tag": "BEAT"
   },
   {
@@ -70,6 +91,13 @@
     "tag": "BEAT"
   },
   {
+    "file": "n0m3conosc3.mp3",
+    "title": "N0M3C0N05C3",
+    "year": 2026,
+    "dur": 86,
+    "tag": "BEAT"
+  },
+  {
     "file": "OKE (1).mp3",
     "title": "0K3",
     "year": 2025,
@@ -84,10 +112,31 @@
     "tag": "BEAT"
   },
   {
+    "file": "SCH1UM42.mp3",
+    "title": "5CH1UM42",
+    "year": 2025,
+    "dur": 109,
+    "tag": "BEAT"
+  },
+  {
+    "file": "SUPERIOR1.mp3",
+    "title": "5UP3R10R1",
+    "year": 2025,
+    "dur": 176,
+    "tag": "BEAT"
+  },
+  {
     "file": "BIRCH4.mp3",
     "title": "B1RCH4",
     "year": 2025,
     "dur": 78,
+    "tag": "BEAT"
+  },
+  {
+    "file": "CarloMagnum2.mp3",
+    "title": "CARL0_MAGNUM2",
+    "year": 2025,
+    "dur": 167,
     "tag": "BEAT"
   },
   {
@@ -154,6 +203,13 @@
     "tag": "BEAT"
   },
   {
+    "file": "Melodyne_RECC.mp3",
+    "title": "M3L0DYN3_R3CC",
+    "year": 2025,
+    "dur": 86,
+    "tag": "SONG"
+  },
+  {
     "file": "MAGIKARP_BEAT.mp3",
     "title": "MAG1KARP",
     "year": 2025,
@@ -165,6 +221,13 @@
     "title": "N3R0_0PAC0",
     "year": 2025,
     "dur": 196,
+    "tag": "BEAT"
+  },
+  {
+    "file": "RIDG3.mp3",
+    "title": "R1DG3",
+    "year": 2025,
+    "dur": 100,
     "tag": "BEAT"
   },
   {
@@ -189,6 +252,20 @@
     "tag": "BEAT"
   },
   {
+    "file": "SETELEFONANDO4.mp3",
+    "title": "53T3L3F0NAND04",
+    "year": 2024,
+    "dur": 109,
+    "tag": "BEAT"
+  },
+  {
+    "file": "AALFA.mp3",
+    "title": "AALFA",
+    "year": 2024,
+    "dur": 64,
+    "tag": "BEAT"
+  },
+  {
     "file": "CYBERTRUCK (1).mp3",
     "title": "CYB3RTRUCK",
     "year": 2024,
@@ -207,6 +284,13 @@
     "title": "XANAX7",
     "year": 2024,
     "dur": 119,
+    "tag": "BEAT"
+  },
+  {
+    "file": "site_1.mp3",
+    "title": "51T3_1",
+    "year": 2021,
+    "dur": 122,
     "tag": "BEAT"
   }
 ]
