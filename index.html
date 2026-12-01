@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ace1af · Beats & Songs</title>
+  <meta name="description" content="Beat e canzoni di ace1af: ascolta tutto l'archivio, con una sfera liquida che si muove a tempo di musica.">
+  <meta name="theme-color" content="#f3f2ef">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9C%B1%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800;900&family=Space+Mono:wght@400;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    // tema salvato, altrimenti quello del sistema (prima del rendering: niente lampi bianchi)
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('theme'); } catch (e) {}
+      if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
+  </script>
+</head>
+<body>
+
+<!-- ═════════════════ 01 · HOME ═════════════════ -->
+<section class="screen home" id="home">
+  <div class="frame">
+    <header class="topbar">
+      <div><b data-clock>00:00:00</b><span class="muted">ORA_LOCALE // HOME</span></div>
+      <div class="center"><b>@<span data-site="artist"></span>/MUSIC</b><span><i class="dot"></i> AUDIO_STATUS: <span data-status>STANDBY</span></span></div>
+      <div class="right"><b><span data-stat="count">019</span> TRACCE · <span data-stat="years">2020—2023</span></b><span class="tb-btns"><button class="theme-btn acct-btn" data-action="account" aria-label="Account"><span class="acct-ic"></span><span data-acct-label>LOGIN</span></button><button class="theme-btn" data-action="theme" aria-label="Cambia tema"><span class="knob"></span><span data-theme-label>LIGHT</span></button></span></div>
+    </header>
+
+    <h1 class="hero">
+      <span class="hero-top" data-site="heroTop">BEATS</span>
+      <span class="hero-bottom" data-site="heroBottom">&amp;SONGS</span>
+    </h1>
+    <canvas id="sphere" aria-label="Sfera liquida che reagisce alla musica"></canvas>
+
+    <div class="note left">
+      <b>SOUND_LOG_01</b>
+      <p>BEAT E CANZONI PRODOTTI TRA IL <span data-stat="first">2020</span> E IL <span data-stat="last">2023</span>, ALL'INCROCIO TRA <span class="o">CAMPIONI</span> E SYNTH.</p>
+    </div>
+    <div class="note right">
+      <b>FILOSOFIA_SONORA</b>
+      <p>IL SILENZIO TRA DUE KICK<br>È PARTE DEL BEAT. TOGLI,<br>FINCHÉ RESTA SOLO IL GROOVE.</p>
+    </div>
+    <div class="note left2 micro">
+      <span>FORMAT.MP3</span><span>ENGINE.WEB_AUDIO</span><br><span><span data-stat="count">019</span> TRACCE</span>
+    </div>
+    <button class="cta" id="listen">ASCOLTA <span class="star">✱</span></button>
+    <div class="vert micro">QUESTA PAGINA SUONA &amp; SI MUOVE</div>
+
+    <footer class="home-foot">
+      <div><div class="barcode"></div><span class="micro">ACE1AF <span data-stat="years">2020—2023</span></span></div>
+      <a class="scroll micro" href="#work">SCORRI ↓</a>
+      <span class="big-star" aria-hidden="true">✱</span>
+    </footer>
+  </div>
+</section>
+
+<!-- ═════════════════ 02 · TRACCE & IN EVIDENZA ═════════════════ -->
+<section class="screen work" id="work">
+  <div class="frame sheet">
+    <header class="topbar thin">
+      <div>ARCHIVIO.V2</div><div class="center">SYSTEM_STATUS: OPTIMAL</div><div class="right"><span data-stat="total">0 MIN</span> DI MUSICA</div>
+    </header>
+    <div class="row skills-row">
+      <div class="side-label"><span>TRACCE</span></div>
+      <div class="skills" id="skills"></div>
+    </div>
+    <div class="row projects-row">
+      <div class="side-label"><span>IN EVIDENZA</span></div>
+      <div class="projects" id="projects"></div>
+    </div>
+    <footer class="work-foot">
+      <div>
+        <span class="star dark">✱</span>
+        <p class="micro">LA MODA È UN'ARTE CHE TI PERMETTE DI INDOSSARE LA TUA PERSONALITÀ. <span class="o">LA MUSICA È UN'ARTE</span> CHE TI PERMETTE DI COSTRUIRE IL TUO MONDO.</p>
+      </div>
+      <nav class="micro links" id="social-links"></nav>
+      <div class="barcode tall"></div>
+    </footer>
+  </div>
+</section>
+
+<!-- ═════════════════ 03 · PLAYER & CONTATTI ═════════════════ -->
+<section class="screen contact" id="player">
+  <div class="frame">
+    <header class="topbar">
+      <div><b data-clock>00:00:00</b></div>
+      <div class="center"><b data-site="handle"></b></div>
+      <div class="right"><b><span data-stat="count">019</span> TRACCE</b><span class="tb-btns"><button class="theme-btn acct-btn" data-action="account" aria-label="Account"><span class="acct-ic"></span><span data-acct-label>LOGIN</span></button><button class="theme-btn" data-action="theme" aria-label="Cambia tema"><span class="knob"></span><span data-theme-label>LIGHT</span></button></span></div>
+    </header>
+
+    <div class="grid3">
+      <aside class="rail">
+        <span class="vert micro">ARCHIVIO / SUONI</span>
+        <span class="cmd">⌘</span>
+        <span class="vert micro">PREMI SPAZIO PER PLAY / PAUSA</span>
+      </aside>
+
+      <div class="player-col">
+        <div class="player">
+          <div class="np-tag micro"><i class="dot red"></i> NOW PLAYING: <span data-now>SCEGLI UN BRANO</span></div>
+          <div class="ghost" aria-hidden="true">SOUND</div>
+          <div class="bars" id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="controls">
+            <button data-action="prev" aria-label="Precedente">⏮</button>
+            <button data-action="toggle" class="play" aria-label="Riproduci"><span class="i-play">▶</span><span class="i-pause">❚❚</span></button>
+            <button data-action="next" aria-label="Successivo">⏭</button>
+            <div class="time micro"><span data-cur>0:00</span><input class="seek" type="range" min="0" max="1000" value="0" aria-label="Posizione"><span data-dur>0:00</span></div>
+          </div>
+          <div class="np-meta micro"><span id="np-num">TRK_--/19</span><span>ANNO: <b id="np-year">—</b></span><span>TIPO: <b id="np-tag">—</b></span><span class="np-rate" id="np-stars"></span></div>
+        </div>
+        <div class="admin-bar micro" id="admin-bar" hidden></div>
+        <ol class="tracklist" id="tracklist"></ol>
+      </div>
+
+      <div class="info-col">
+        <div class="bio">
+          <span class="micro label">— BIO</span>
+          <p class="lead" data-site="bio"></p>
+          <p class="small" data-site="bioSmall"></p>
+          <a class="btn-black" id="download" href="#">SCARICA BRANO ↓</a>
+        </div>
+        <div class="connect">
+          <span class="micro label">— CONTATTI</span>
+          <a class="mail" id="email" href="#">CIAO@</a>
+          <div class="contact-grid micro" id="contact-links"></div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="contact-foot">
+      <span class="digits" id="big-time">00:00/00:00</span>
+      <div class="micro"><span class="muted">LIVELLO</span><span class="level"><i id="level"></i></span></div>
+      <div class="micro"><span class="muted">VERSIONE</span><b>1.0 STABLE</b></div>
+      <div class="micro"><span class="muted">© <span data-year></span></span><b data-site="artist"></b></div>
+    </footer>
+  </div>
+</section>
+
+<!-- account: login / registrazione -->
+<dialog class="auth" id="auth" aria-labelledby="auth-title">
+  <div class="auth-head micro"><span id="auth-title">— ACCOUNT</span><button id="auth-close" aria-label="Chiudi">✕</button></div>
+  <div id="auth-out">
+    <h2 class="auth-big">ENTRA<br>NELL'ARCHIVIO</h2>
+    <p class="micro muted">CON UN ACCOUNT PUOI DARE DA 1 A 5 STELLE A OGNI BRANO.</p>
+    <form id="auth-form" class="auth-form">
+      <label class="micro">EMAIL<input id="auth-email" type="email" autocomplete="email" required></label>
+      <label class="micro">PASSWORD<input id="auth-pass" type="password" autocomplete="current-password" minlength="6" required></label>
+      <div class="auth-actions">
+        <button class="btn-black" type="submit" value="in">ACCEDI →</button>
+        <button class="btn-line" type="submit" value="up">REGISTRATI</button>
+      </div>
+    </form>
+  </div>
+  <div id="auth-in" hidden>
+    <span class="micro muted">CONNESSO COME</span>
+    <p class="auth-who" id="auth-who"></p>
+    <p class="micro" id="auth-role"></p>
+    <button class="btn-line" id="auth-logout">ESCI</button>
+  </div>
+  <p class="micro auth-msg" id="auth-msg" role="status"></p>
+</dialog>
+
+<!-- mini player fisso -->
+<div class="dock" id="dock">
+  <div class="dock-ctrl">
+    <button data-action="prev" aria-label="Precedente">⏮</button>
+    <button data-action="toggle" class="play sm" aria-label="Riproduci"><span class="i-play">▶</span><span class="i-pause">❚❚</span></button>
+    <button data-action="next" aria-label="Successivo">⏭</button>
+  </div>
+  <div class="dock-body">
+    <a href="#player" class="micro dock-title"><i class="dot red"></i> <span data-now>—</span></a>
+    <div class="dock-time micro"><span data-cur>0:00</span><input class="seek" type="range" min="0" max="1000" value="0" aria-label="Posizione nel brano"><span data-dur>0:00</span></div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
