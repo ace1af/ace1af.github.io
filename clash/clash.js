@@ -9,7 +9,8 @@ const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/su
 const db = createClient(SUPABASE.url, SUPABASE.anonKey);
 
 const COLORS = ['#ff5b1f', '#2f5bff', '#12a46b', '#c03cff', '#e0a100', '#ff2d6f', '#00a3c4', '#6b6b66', '#8b4a1c', '#7fbf00', '#1b2a8f', '#ff9ec7'];
-const LEAGUES = ['', 'Master I', 'Master II', 'Master III', 'Champion', 'Grand Champion', 'Royal Champion', 'Ultimate Champion'];
+// Ranked: l'API dà la lega (1, 2, 3…); i punti compaiono solo nell'ultima lega, altrimenti sono 0
+const league = (n) => n ? `Lega ${n}` : '—';
 const charts = {};
 let players = [];
 
@@ -40,6 +41,91 @@ async function loadHistory(days) {
   return rows;
 }
 
+async function loadAll(table, query) {
+  const rows = [];
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await query(db.from(table).select('*')).range(off, off + 999);
+    if (error) { if (error.code === '42P01' || /schema cache/.test(error.message)) return []; throw error; }
+    rows.push(...data);
+    if (data.length < 1000) break;
+  }
+  return rows;
+}
+
+// Ranked: l'API dà solo vittoria/sconfitta e lega di ogni partita. Gli scalini sono una STIMA:
+// +1 a vittoria, -1 a sconfitta (mai sotto 0), si riparte da 0 quando cambia la lega.
+function rankedSeries(battles, tag) {
+  const out = [];
+  let lg = null, steps = 0, w = 0, l = 0;
+  for (const b of battles) {
+    if (b.tag !== tag || !b.league) continue;
+    if (b.league !== lg) { lg = b.league; steps = 0; w = 0; l = 0; }
+    if (b.result === 'win') { steps++; w++; } else if (b.result === 'loss') { steps = Math.max(0, steps - 1); l++; }
+    out.push({ x: b.battle_time, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, res: b.result, opp: b.opponent });
+  }
+  return out;
+}
+
+function drawRanked(battles, hist, from) {
+  const datasets = [];
+  for (const p of players) {
+    let pts = rankedSeries(battles, p.tag);
+    if (!pts.length) {   // nessuna partita ranked salvata: uso la lega dei profili
+      pts = hist.filter((r) => r.tag === p.tag && r.pol_league).map((r) => ({ x: r.ts, y: r.pol_league, lg: r.pol_league, steps: null }));
+    }
+    pts = pts.filter((q) => new Date(q.x) >= from);
+    if (pts.length) pts.push({ ...pts.at(-1), x: new Date().toISOString(), now: true });
+    datasets.push({ label: p.name || p.tag, data: pts, borderColor: p.color, backgroundColor: p.color, borderWidth: 2, pointRadius: (c) => c.raw?.now ? 0 : 3, stepped: true });
+  }
+  charts['c-ranked']?.destroy();
+  charts['c-ranked'] = new Chart(document.getElementById('c-ranked'), {
+    type: 'line', data: { datasets },
+    options: {
+      maintainAspectRatio: false, animation: false, interaction: { mode: 'nearest', intersect: false },
+      scales: {
+        x: { type: 'time', grid: { color: css('--line') }, ticks: { color: css('--muted') } },
+        y: { grid: { color: css('--line') }, ticks: { color: css('--muted'), stepSize: 1, callback: (v) => Number.isInteger(v) ? league(v) : '' } },
+      },
+      plugins: {
+        legend: { labels: { color: css('--ink') } },
+        tooltip: { callbacks: { label: (it) => {
+          const r = it.raw;
+          const step = r.steps == null ? '' : ` · ${r.steps} scalini (stima) · ${r.w}V ${r.l}S nella lega`;
+          const res = r.res && !r.now ? ` · ${r.res === 'win' ? 'vinta' : r.res === 'loss' ? 'persa' : 'pari'}${r.opp ? ' vs ' + r.opp : ''}` : '';
+          return `${it.dataset.label}: ${league(r.lg)}${step}${res}`;
+        } } },
+      },
+    },
+  });
+}
+
+function renderRankedTable(battles, from) {
+  const el = document.getElementById('ranked-table');
+  const rows = players.map((p) => {
+    const mine = battles.filter((b) => b.tag === p.tag && new Date(b.battle_time) >= from);
+    const w = mine.filter((b) => b.result === 'win').length, l = mine.filter((b) => b.result === 'loss').length;
+    const last = mine.slice(-10).map((b) => `<span class="${b.result}">${b.result === 'win' ? 'V' : b.result === 'loss' ? 'S' : '='}</span>`).join('');
+    const s = rankedSeries(battles, p.tag).at(-1);
+    return { p, w, l, last, s };
+  }).filter((r) => r.w + r.l);
+  el.innerHTML = rows.length ? `<table><tr><th>Giocatore</th><th>Lega</th><th>Scalini*</th><th>V</th><th>S</th><th>%</th><th>Ultime</th></tr>${rows.map((r) =>
+    `<tr><td style="color:${r.p.color}">${esc(r.p.name)}</td><td>${league(r.s?.lg)}</td><td>${r.s?.steps ?? '—'}</td><td>${r.w}</td><td>${r.l}</td><td>${Math.round(r.w * 100 / (r.w + r.l))}%</td><td class="form">${r.last}</td></tr>`).join('')}</table>
+    <p class="muted note">* Stima: l'API non dà gli scalini, li ricostruisco dalle partite (+1 vittoria, −1 sconfitta, da 0 a ogni cambio di lega). Le partite vengono salvate da quando è attivo il tracker.</p>`
+    : '<p class="muted">Ancora nessuna partita ranked salvata nel periodo scelto.</p>';
+}
+
+function renderSeasons(seasons) {
+  const el = document.getElementById('seasons');
+  const keys = [...new Set(seasons.map((s) => s.season))].sort().reverse().slice(0, 6);
+  if (!keys.length) { el.innerHTML = '<p class="muted">Ancora nessuna stagione salvata.</p>'; return; }
+  const name = (k) => new Date(+k.slice(0, 4), +k.slice(4) - 1, 1).toLocaleDateString('it-IT', { month: 'short', year: '2-digit' });
+  el.innerHTML = `<table><tr><th>Giocatore</th>${keys.map((k) => `<th>${name(k)}</th>`).join('')}</tr>${players.map((p) =>
+    `<tr><td style="color:${p.color}">${esc(p.name)}</td>${keys.map((k) => {
+      const s = seasons.find((x) => x.tag === p.tag && x.season === k);
+      return `<td>${s ? fmt(s.trophies) + (s.best_trophies > s.trophies ? `<small> (max ${fmt(s.best_trophies)})</small>` : '') : '—'}</td>`;
+    }).join('')}</tr>`).join('')}</table>`;
+}
+
 function renderCards(hist) {
   const el = document.getElementById('cards');
   if (!players.length) { el.innerHTML = '<p class="muted">Nessun giocatore ancora.</p>'; return; }
@@ -58,8 +144,8 @@ function renderCards(hist) {
         <div class="stat"><b>${fmt(d.trophies)}</b><small>Trofei ${dl}</small></div>
         <div class="stat"><b>${fmt(d.bestTrophies)}</b><small>Record</small></div>
         <div class="stat"><b>${fmt(d.expLevel)}</b><small>Livello</small></div>
-        <div class="stat"><b>${esc(LEAGUES[pol.leagueNumber] || (pol.leagueNumber ? 'Lega ' + pol.leagueNumber : '—'))}</b><small>Ranked</small></div>
-        <div class="stat"><b>${fmt(pol.trophies)}</b><small>Punti ranked</small></div>
+        <div class="stat"><b>${esc(league(pol.leagueNumber))}</b><small>Ranked</small></div>
+        <div class="stat"><b>${pol.trophies ? fmt(pol.trophies) : esc(league(d.bestPathOfLegendSeasonResult?.leagueNumber))}</b><small>${pol.trophies ? 'Punti ranked' : 'Miglior lega'}</small></div>
         <div class="stat"><b>${wr}</b><small>% vittorie</small></div>
         <div class="stat"><b>${fmt(d.wins)}</b><small>Vittorie</small></div>
         <div class="stat"><b>${fmt(d.threeCrownWins)}</b><small>3 corone</small></div>
@@ -72,12 +158,12 @@ function renderCards(hist) {
 
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-function draw(id, hist, field, { band = false } = {}) {
+function draw(id, hist, field, { band = false, leagues = false } = {}) {
   const datasets = [];
   for (const p of players) {
     const mine = hist.filter((r) => r.tag === p.tag && r[field] != null);
     // con i dati "solo se cambia" la linea resta piatta fino a ora
-    const pts = mine.map((r) => ({ x: r.ts, y: r[field] }));
+    const pts = mine.map((r) => ({ x: r.ts, y: r[field], t: r.pol_trophies }));
     if (pts.length) pts.push({ x: new Date().toISOString(), y: pts.at(-1).y });
     if (band) {
       datasets.push({ label: p.name + ' max', data: mine.map((r) => ({ x: r.ts, y: r.trophies_max ?? r.trophies })), borderWidth: 0, pointRadius: 0, stepped: true, fill: false, hidden: false, _band: true });
@@ -93,11 +179,13 @@ function draw(id, hist, field, { band = false } = {}) {
       maintainAspectRatio: false, animation: false, interaction: { mode: 'nearest', intersect: false },
       scales: {
         x: { type: 'time', grid: { color: css('--line') }, ticks: { color: css('--muted') } },
-        y: { grid: { color: css('--line') }, ticks: { color: css('--muted') } },
+        y: { grid: { color: css('--line') }, ticks: leagues
+          ? { color: css('--muted'), stepSize: 1, precision: 0, callback: (v) => league(v) }
+          : { color: css('--muted') } },
       },
       plugins: {
         legend: { labels: { color: css('--ink'), filter: (it, d) => !d.datasets[it.datasetIndex]._band } },
-        tooltip: { filter: (it) => !it.dataset._band },
+        tooltip: { filter: (it) => !it.dataset._band, callbacks: leagues ? { label: (it) => `${it.dataset.label}: ${league(it.raw.y)}${it.raw.t ? ' · ' + fmt(it.raw.t) + ' punti' : ''}` } : {} },
       },
     },
   });
@@ -109,7 +197,11 @@ async function refresh(days) {
     const hist = await loadHistory(days);
     renderCards(hist);
     draw('c-ladder', hist, 'trophies', { band: true });
-    draw('c-ranked', hist, 'pol_trophies');
+    const from = days ? new Date(Date.now() - days * 864e5) : new Date(0);
+    const battles = await loadAll('cr_battles', (q) => q.eq('type', 'pathOfLegend').order('battle_time'));
+    drawRanked(battles, hist, from);
+    renderRankedTable(battles, from);
+    renderSeasons(await loadAll('cr_seasons', (q) => q.order('season')));
     draw('c-level', hist, 'exp_level');
     draw('c-wins', hist, 'wins');
   } catch (e) {
