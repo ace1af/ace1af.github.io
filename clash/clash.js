@@ -52,16 +52,28 @@ async function loadAll(table, query) {
   return rows;
 }
 
-// Ranked: l'API dà solo vittoria/sconfitta e lega di ogni partita. Gli scalini sono una STIMA:
-// +1 a vittoria, -1 a sconfitta (mai sotto 0), si riparte da 0 quando cambia la lega.
+// Ranked: l'API dà solo vittoria/sconfitta e lega di ogni partita. Gli scalini sono ricostruiti:
+// +1 a vittoria, -1 a sconfitta (mai sotto 0), da 0 quando cambia la lega.
+// I "punti fermi" (cr_ranked_marks: calibrazione a mano o inizio stagione) fissano lega e scalino in un momento preciso.
+let marks = [];
 function rankedSeries(battles, tag) {
+  const ev = [
+    ...battles.filter((b) => b.tag === tag && b.league).map((b) => ({ t: b.battle_time, b })),
+    ...marks.filter((m) => !m.tag || m.tag === tag).map((m) => ({ t: m.at, m })),
+  ].sort((a, b) => new Date(a.t) - new Date(b.t));
   const out = [];
-  let lg = null, steps = 0, w = 0, l = 0;
-  for (const b of battles) {
-    if (b.tag !== tag || !b.league) continue;
-    if (b.league !== lg) { lg = b.league; steps = 0; w = 0; l = 0; }
+  let lg = null, steps = 0, w = 0, l = 0, exact = false;
+  for (const e of ev) {
+    if (e.m) {
+      if (e.m.league) lg = e.m.league;
+      steps = e.m.steps; w = 0; l = 0; exact = true;
+      if (lg) out.push({ x: e.t, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, mark: e.m.kind });
+      continue;
+    }
+    const b = e.b;
+    if (b.league !== lg) { if (lg !== null) exact = true; lg = b.league; steps = 0; w = 0; l = 0; }
     if (b.result === 'win') { steps++; w++; } else if (b.result === 'loss') { steps = Math.max(0, steps - 1); l++; }
-    out.push({ x: b.battle_time, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, res: b.result, opp: b.opponent });
+    out.push({ x: b.battle_time, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, res: b.result, opp: b.opponent });
   }
   return out;
 }
@@ -90,8 +102,8 @@ function drawRanked(battles, hist, from) {
         legend: { labels: { color: css('--ink') } },
         tooltip: { callbacks: { label: (it) => {
           const r = it.raw;
-          const step = r.steps == null ? '' : ` · ${r.steps} scalini (stima) · ${r.w}V ${r.l}S nella lega`;
-          const res = r.res && !r.now ? ` · ${r.res === 'win' ? 'vinta' : r.res === 'loss' ? 'persa' : 'pari'}${r.opp ? ' vs ' + r.opp : ''}` : '';
+          const step = r.steps == null ? '' : ` · scalino ${r.steps}${r.exact ? '' : ' (stima)'} · ${r.w}V ${r.l}S`;
+          const res = r.mark ? ` · ${r.mark === 'stagione' || r.mark === 'auto' ? 'inizio stagione' : 'calibrato'}` : r.res && !r.now ? ` · ${r.res === 'win' ? 'vinta' : r.res === 'loss' ? 'persa' : 'pari'}${r.opp ? ' vs ' + r.opp : ''}` : '';
           return `${it.dataset.label}: ${league(r.lg)}${step}${res}`;
         } } },
       },
@@ -108,9 +120,9 @@ function renderRankedTable(battles, from) {
     const s = rankedSeries(battles, p.tag).at(-1);
     return { p, w, l, last, s };
   }).filter((r) => r.w + r.l);
-  el.innerHTML = rows.length ? `<table><tr><th>Giocatore</th><th>Lega</th><th>Scalini*</th><th>V</th><th>S</th><th>%</th><th>Ultime</th></tr>${rows.map((r) =>
-    `<tr><td style="color:${r.p.color}">${esc(r.p.name)}</td><td>${league(r.s?.lg)}</td><td>${r.s?.steps ?? '—'}</td><td>${r.w}</td><td>${r.l}</td><td>${Math.round(r.w * 100 / (r.w + r.l))}%</td><td class="form">${r.last}</td></tr>`).join('')}</table>
-    <p class="muted note">* Stima: l'API non dà gli scalini, li ricostruisco dalle partite (+1 vittoria, −1 sconfitta, da 0 a ogni cambio di lega). Le partite vengono salvate da quando è attivo il tracker.</p>`
+  el.innerHTML = rows.length ? `<table><tr><th>Giocatore</th><th>Lega</th><th>Scalino</th><th>V</th><th>S</th><th>%</th><th>Ultime</th></tr>${rows.map((r) =>
+    `<tr><td style="color:${r.p.color}">${esc(r.p.name)}</td><td>${league(r.s?.lg)}</td><td>${r.s?.steps ?? '—'}${r.s && !r.s.exact ? '*' : ''}</td><td>${r.w}</td><td>${r.l}</td><td>${Math.round(r.w * 100 / (r.w + r.l))}%</td><td class="form">${r.last}</td></tr>`).join('')}</table>
+    <p class="muted note">Gli scalini sono ricostruiti dalle partite (+1 vittoria, −1 sconfitta) partendo da un punto fermo: calibrazione, inizio stagione o cambio di lega. * = stima, manca ancora un punto fermo.</p>`
     : '<p class="muted">Ancora nessuna partita ranked salvata nel periodo scelto.</p>';
 }
 
@@ -199,6 +211,7 @@ async function refresh(days) {
     draw('c-ladder', hist, 'trophies', { band: true });
     const from = days ? new Date(Date.now() - days * 864e5) : new Date(0);
     const battles = await loadAll('cr_battles', (q) => q.eq('type', 'pathOfLegend').order('battle_time'));
+    marks = await loadAll('cr_ranked_marks', (q) => q.order('at'));
     drawRanked(battles, hist, from);
     renderRankedTable(battles, from);
     renderSeasons(await loadAll('cr_seasons', (q) => q.order('season')));
