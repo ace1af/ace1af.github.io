@@ -1,0 +1,38 @@
+:root {
+  --bg: #f3f2ef; --paper: #fbfbfa; --ink: #0b0b0b; --muted: #8a8a86; --line: #d9d8d3;
+  --orange: #ff5b1f; --blue: #2f5bff; --green: #12a46b; --red: #ff2d2d;
+  --display: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'Space Mono', ui-monospace, Menlo, monospace;
+  --sans: 'Inter', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d0d0c; --paper: #161615; --ink: #f1f0ec; --muted: #8d8c88; --line: #2c2b29; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+.top { padding: 32px 20px 8px; max-width: 1100px; margin: 0 auto; }
+.back { font: 12px var(--mono); color: var(--muted); text-decoration: none; }
+.back:hover { color: var(--orange); }
+h1 { font: 800 clamp(40px, 9vw, 88px)/.9 var(--display); margin: 12px 0 8px; letter-spacing: -.03em; }
+h1 span { color: var(--orange); }
+.sub, .muted { color: var(--muted); }
+main { max-width: 1100px; margin: 0 auto; padding: 12px 20px 60px; }
+h2 { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 12px; color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin: 18px 0 24px; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; border-top: 4px solid var(--c, var(--orange)); }
+.card .name { font: 800 22px var(--display); margin: 0; }
+.card .meta { font: 12px var(--mono); color: var(--muted); margin-bottom: 12px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 8px; }
+.stat b { display: block; font: 800 20px var(--display); }
+.stat small { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; }
+.delta.up { color: var(--green); } .delta.down { color: var(--red); }
+.err { color: var(--red); font: 11px var(--mono); margin-top: 8px; }
+.ranges { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.ranges button { font: 12px var(--mono); background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+.ranges button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.panel { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+.panel.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 700px) { .panel.two { grid-template-columns: 1fr; } }
+.chart { position: relative; height: 320px; }
+.chart.small { height: 200px; }
+.foot { font-size: 12px; margin-top: 20px; }
