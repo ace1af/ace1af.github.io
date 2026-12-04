@@ -46,12 +46,17 @@ create policy "tutti leggono le stagioni" on public.cr_seasons for select using 
 create policy "tutti leggono le partite"  on public.cr_battles for select using (true);
 grant select on public.cr_seasons, public.cr_battles to anon, authenticated;
 
--- coppe ladder "vere": il massimo tra trophies e l'ultimo trophy road stagionale
+-- coppe ladder "vere". Sopra 14.000 il valore vive in progress → "seasonal-trophy-road-AAAAMM".
+-- Le stagioni NON cambiano il 1° del mese: la chiave del mese dopo compare prima, ferma a 14.000 con record 0.
+-- Quindi prendo la stagione più recente in cui il giocatore ha davvero giocato (record > 0).
 create or replace function public.cr_ladder(j jsonb) returns integer
 language sql immutable set search_path = public as $$
-  select greatest((j->>'trophies')::int,
-                  (select (v->>'trophies')::int from jsonb_each(coalesce(j->'progress', '{}')) e(k, v)
-                    where k like 'seasonal-trophy-road-%' order by k desc limit 1));
+  select coalesce(
+    (select greatest((j->>'trophies')::int, (v->>'trophies')::int)
+       from jsonb_each(coalesce(j->'progress', '{}')) e(k, v)
+      where k like 'seasonal-trophy-road-%' and coalesce((v->>'bestTrophies')::int, 0) > 0
+      order by k desc limit 1),
+    (j->>'trophies')::int);
 $$;
 
 create or replace function public.cr_ingest(p_tag text, j jsonb, p_ts timestamptz)
@@ -87,7 +92,7 @@ begin
   select p_tag, substr(k, length('seasonal-trophy-road-') + 1), (v->>'trophies')::int,
          nullif((v->>'bestTrophies')::int, 0), p_ts
     from jsonb_each(coalesce(j->'progress', '{}')) e(k, v)
-   where k like 'seasonal-trophy-road-%'
+   where k like 'seasonal-trophy-road-%' and coalesce((v->>'bestTrophies')::int, 0) > 0
   on conflict (tag, season) do update
      set trophies = excluded.trophies,
          best_trophies = greatest(public.cr_seasons.best_trophies, excluded.best_trophies),
@@ -174,6 +179,11 @@ end $$;
 revoke execute on function public.cr_ingest(text, jsonb, timestamptz) from public, anon, authenticated;
 revoke execute on function public.cr_ingest_battles(text, jsonb)      from public, anon, authenticated;
 revoke execute on function public.cr_poll()                           from public, anon, authenticated;
+
+-- pulizia una tantum: righe "segnaposto" e coppe ferme a 14.000 salvate prima di questa correzione
+delete from public.cr_seasons where best_trophies is null;
+delete from public.cr_snapshots
+ where ts < '2026-12-04 19:30+00' and trophies = 14000 and best_trophies > 14000;
 
 -- ricalcola subito le coppe e le stagioni dai profili già salvati
 select public.cr_ingest(tag, last_data, coalesce(last_checked, now()))
