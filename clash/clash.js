@@ -1,5 +1,9 @@
 // Tracker Clash Royale: legge giocatori e storico da Supabase (sola lettura) e disegna i grafici.
-import { SUPABASE } from '../js/tracks.js';
+// progetto Supabase "cela clash tracker" (separato dal sito di musica). La publishable key permette solo di leggere.
+const SUPABASE = {
+  url: 'https://upylfcisqsjypxlwowrt.supabase.co',
+  anonKey: 'sb_publishable_8j3gd2Lt6fGClPSGufuIVg_4g2Y0a03',
+};
 
 const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
 const db = createClient(SUPABASE.url, SUPABASE.anonKey);
