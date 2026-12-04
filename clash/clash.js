@@ -9,7 +9,8 @@ const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/su
 const db = createClient(SUPABASE.url, SUPABASE.anonKey);
 
 const COLORS = ['#ff5b1f', '#2f5bff', '#12a46b', '#c03cff', '#e0a100', '#ff2d6f', '#00a3c4', '#6b6b66', '#8b4a1c', '#7fbf00', '#1b2a8f', '#ff9ec7'];
-const LEAGUES = ['', 'Master I', 'Master II', 'Master III', 'Champion', 'Grand Champion', 'Royal Champion', 'Ultimate Champion'];
+// Ranked: l'API dà la lega (1, 2, 3…); i punti compaiono solo nell'ultima lega, altrimenti sono 0
+const league = (n) => n ? `Lega ${n}` : '—';
 const charts = {};
 let players = [];
 
@@ -58,8 +59,8 @@ function renderCards(hist) {
         <div class="stat"><b>${fmt(d.trophies)}</b><small>Trofei ${dl}</small></div>
         <div class="stat"><b>${fmt(d.bestTrophies)}</b><small>Record</small></div>
         <div class="stat"><b>${fmt(d.expLevel)}</b><small>Livello</small></div>
-        <div class="stat"><b>${esc(LEAGUES[pol.leagueNumber] || (pol.leagueNumber ? 'Lega ' + pol.leagueNumber : '—'))}</b><small>Ranked</small></div>
-        <div class="stat"><b>${fmt(pol.trophies)}</b><small>Punti ranked</small></div>
+        <div class="stat"><b>${esc(league(pol.leagueNumber))}</b><small>Ranked</small></div>
+        <div class="stat"><b>${pol.trophies ? fmt(pol.trophies) : esc(league(d.bestPathOfLegendSeasonResult?.leagueNumber))}</b><small>${pol.trophies ? 'Punti ranked' : 'Miglior lega'}</small></div>
         <div class="stat"><b>${wr}</b><small>% vittorie</small></div>
         <div class="stat"><b>${fmt(d.wins)}</b><small>Vittorie</small></div>
         <div class="stat"><b>${fmt(d.threeCrownWins)}</b><small>3 corone</small></div>
@@ -72,12 +73,12 @@ function renderCards(hist) {
 
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-function draw(id, hist, field, { band = false } = {}) {
+function draw(id, hist, field, { band = false, leagues = false } = {}) {
   const datasets = [];
   for (const p of players) {
     const mine = hist.filter((r) => r.tag === p.tag && r[field] != null);
     // con i dati "solo se cambia" la linea resta piatta fino a ora
-    const pts = mine.map((r) => ({ x: r.ts, y: r[field] }));
+    const pts = mine.map((r) => ({ x: r.ts, y: r[field], t: r.pol_trophies }));
     if (pts.length) pts.push({ x: new Date().toISOString(), y: pts.at(-1).y });
     if (band) {
       datasets.push({ label: p.name + ' max', data: mine.map((r) => ({ x: r.ts, y: r.trophies_max ?? r.trophies })), borderWidth: 0, pointRadius: 0, stepped: true, fill: false, hidden: false, _band: true });
@@ -93,11 +94,13 @@ function draw(id, hist, field, { band = false } = {}) {
       maintainAspectRatio: false, animation: false, interaction: { mode: 'nearest', intersect: false },
       scales: {
         x: { type: 'time', grid: { color: css('--line') }, ticks: { color: css('--muted') } },
-        y: { grid: { color: css('--line') }, ticks: { color: css('--muted') } },
+        y: { grid: { color: css('--line') }, ticks: leagues
+          ? { color: css('--muted'), stepSize: 1, precision: 0, callback: (v) => league(v) }
+          : { color: css('--muted') } },
       },
       plugins: {
         legend: { labels: { color: css('--ink'), filter: (it, d) => !d.datasets[it.datasetIndex]._band } },
-        tooltip: { filter: (it) => !it.dataset._band },
+        tooltip: { filter: (it) => !it.dataset._band, callbacks: leagues ? { label: (it) => `${it.dataset.label}: ${league(it.raw.y)}${it.raw.t ? ' · ' + fmt(it.raw.t) + ' punti' : ''}` } : {} },
       },
     },
   });
@@ -109,7 +112,7 @@ async function refresh(days) {
     const hist = await loadHistory(days);
     renderCards(hist);
     draw('c-ladder', hist, 'trophies', { band: true });
-    draw('c-ranked', hist, 'pol_trophies');
+    draw('c-ranked', hist, 'pol_league', { leagues: true });
     draw('c-level', hist, 'exp_level');
     draw('c-wins', hist, 'wins');
   } catch (e) {
