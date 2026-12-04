@@ -111,4 +111,6 @@ Usa un progetto Supabase a parte, "cela clash tracker" (indirizzo e chiave in `c
 2. SQL Editor: `select vault.create_secret('CHIAVE_API_CLASH', 'cr_api_key');` (la chiave non va mai nel repository).
 3. SQL Editor: incolla `supabase/003_clash.sql` → Run.
 
+4. Poi incolla anche `supabase/004_clash_battaglie.sql` → Run (coppe sopra 14.000, stagioni, partite ranked).
+
 Aggiungere un amico: `select public.cr_add_player('#TAG');` nel SQL Editor.
