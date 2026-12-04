@@ -4,7 +4,7 @@ import { SUPABASE } from '../js/tracks.js';
 const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
 const db = createClient(SUPABASE.url, SUPABASE.anonKey);
 
-const COLORS = ['#ff5b1f', '#2f5bff', '#12a46b', '#c03cff', '#e0a100', '#ff2d6f', '#00a3c4', '#6b6b66'];
+const COLORS = ['#ff5b1f', '#2f5bff', '#12a46b', '#c03cff', '#e0a100', '#ff2d6f', '#00a3c4', '#6b6b66', '#8b4a1c', '#7fbf00', '#1b2a8f', '#ff9ec7'];
 const LEAGUES = ['', 'Master I', 'Master II', 'Master III', 'Champion', 'Grand Champion', 'Royal Champion', 'Ultimate Champion'];
 const charts = {};
 let players = [];
