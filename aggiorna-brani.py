@@ -31,6 +31,7 @@ def title_from(name):
     base = os.path.splitext(name)[0]
     base = re.sub(r'\s*\(\d+\)$', '', base)              # "OKE (1)" -> "OKE"
     base = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', base)       # "NeroOpaco" -> "Nero Opaco"
+    base = re.sub(r'(?<=\d\d)(?=[a-z])', ' ', base)         # "666one" -> "666 one"
     words = [w for w in re.split(r'[\s_\-]+', base) if w]
     return '_'.join(words).upper().translate(LEET)
 

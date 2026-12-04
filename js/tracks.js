@@ -39,7 +39,24 @@ export const SUPABASE = {
   anonKey: 'sb_publishable_pYLlasMU4Na67DDtPuIz0Q_zFIGjgHF',  // chiave publishable (sicura da pubblicare)
 };
 
-export const src = (t) => `assets/audio/${encodeURIComponent(t.file)}`;
+// indirizzo dell'audio: file nel repository (assets/audio/…) oppure URL dello storage Supabase
+export const src = (t) => {
+  const s = t.src || `assets/audio/${t.file}`;
+  if (/^https?:/i.test(s)) return s;
+  const i = s.lastIndexOf('/');
+  return s.slice(0, i + 1) + encodeURIComponent(s.slice(i + 1));
+};
+
+// riga della tabella "tracks" di Supabase → stesso formato di data/tracks.json
+export const fromRow = (r) => ({
+  id: r.id, title: r.title, year: r.year, tag: r.tag, tags: [r.tag || 'BEAT'], dur: r.dur || 0, src: r.src,
+  file: decodeURIComponent(String(r.src).split('/').pop().split('?')[0]),
+});
+
+// titolo in stile C051 dal nome del file: "Nero Opaco (1).mp3" → "N3R0_0PAC0"
+export const leet = (name) => name.replace(/\.[a-z0-9]+$/i, '').replace(/\s*\(\d+\)$/, '')
+  .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/(\d{2,})([a-z])/g, '$1 $2').split(/[\s_\-]+/).filter(Boolean).join('_').toUpperCase()
+  .replace(/O/g, '0').replace(/I/g, '1').replace(/E/g, '3').replace(/S/g, '5');
 
 export const slug = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

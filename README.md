@@ -17,9 +17,11 @@ css/style.css         stile (colori chiari e scuri in cima, sezione :root)
 js/tracks.js          ← CONFIGURAZIONE: nome, bio, email, link, brani in evidenza, chiavi Supabase
 data/tracks.json      ← elenco brani (titolo, anno, tipo, durata), generato da aggiorna-brani.py
 js/main.js            player, tracklist, voti, pannello admin, tema chiaro/scuro
-js/backend.js         collegamento a Supabase (login, voti, visibilità)
+js/backend.js         collegamento a Supabase (login, voti, visibilità, upload)
+js/admin.js           pannello admin: carica brani, modifica, riordina, card in evidenza
 js/sphere.js          sfera liquida (shader)
 supabase/schema.sql   tabelle e regole di sicurezza da incollare in Supabase
+supabase/002_admin.sql  aggiornamento: brani, ordine e card gestiti dal sito + storage per gli mp3
 assets/audio/         i file audio
 aggiorna-brani.py     sincronizza data/tracks.json con la cartella assets/audio
 serve.py              server locale (aggiorna anche i brani all'avvio)
@@ -82,3 +84,20 @@ votare a nome di altri, votare brani nascosti, nascondere brani o diventare admi
 **Limite da sapere:** "nascosto" toglie il brano dal sito, dagli elenchi e dalle medie, ma l'mp3
 resta un file pubblico in `assets/audio/`: chi conosce l'indirizzo esatto del file può ancora
 scaricarlo. Per i brani davvero privati, non caricarli online finché non sono pronti.
+
+## Pannello admin (dopo aver lanciato `supabase/002_admin.sql`)
+
+Entra con il tuo account admin: nella sezione Player compare la barra arancione.
+
+- **+ CARICA BRANI**: trascina uno o più mp3 (max 50 MB l'uno). Titolo in stile C051, anno (dal tag
+  dell'mp3) e durata si compilano da soli e puoi correggerli prima di caricare. Se togli
+  "pubblica subito" restano nascosti finché non li accendi con ON/OFF. I file finiscono nello
+  storage di Supabase (piano gratuito: 1 GB di spazio).
+- **⠿ trascina** una riga della tracklist per cambiare l'ordine: si salva da solo.
+- **✎** su una riga: cambia titolo (pulsante C051 per riscriverlo nello stile), anno, tipo, oppure elimina.
+- **✎ MODIFICA** su una card "In evidenza" (passaci sopra col mouse): scegli il brano, scrivi titolo e
+  testo direttamente sulla card, seleziona delle parole e premi ✱ EVIDENZIA per colorarle, scegli
+  lo stile (CARTA, CROMO, NERO, ARANCIO, LINEE). ↺ AUTO rimette il testo automatico con i voti.
+
+Da quando lanci l'aggiornamento 002, l'elenco dei brani lo legge il sito dal database (e lo modifichi
+dal pannello): `data/tracks.json` resta solo come riserva se Supabase non risponde.

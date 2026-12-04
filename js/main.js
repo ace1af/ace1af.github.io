@@ -1,4 +1,4 @@
-import { SITE, FEATURED, src, fmt, loadTracks } from './tracks.js';
+import { SITE, FEATURED, src, fmt, loadTracks, fromRow } from './tracks.js';
 import { LiquidSphere } from './sphere.js';
 import * as backend from './backend.js';
 
@@ -26,13 +26,15 @@ $$('[data-action="theme"]').forEach((b) => b.addEventListener('click', (e) => {
 }));
 
 /* ───────────── stato ───────────── */
-const ALL = await loadTracks();             // tutti i brani di data/tracks.json
+let ALL = await loadTracks();               // tutti i brani: da data/tracks.json, poi dal database se c'è
 const state = {
   session: null,                            // utente collegato (Supabase)
   admin: false,
   vis: new Map(),                           // id → visible (false = nascosto)
   avg: new Map(),                           // id → { avg, votes }
   mine: new Map(),                          // id → stelle date da me
+  cms: false,                               // true = tabelle dell'aggiornamento 002 presenti (upload, ordine, card)
+  featured: [],                             // card in evidenza salvate dall'admin
 };
 const isVisible = (id) => state.vis.get(id) !== false;
 let TRACKS = ALL.slice();                   // brani mostrati: tutti per l'admin, solo i visibili per gli altri
@@ -63,11 +65,49 @@ const refreshStars = (id) => $$(`.stars[data-rate="${id}"]`).forEach((el) => { e
 /* ───────────── audio ───────────── */
 const audio = new Audio();
 audio.preload = 'metadata';
+audio.crossOrigin = 'anonymous';   // necessario per analizzare (sfera) gli mp3 caricati sullo storage di Supabase
 let ctx, analyser, freq, current = -1;
+let hero, mini;
+// la mini sfera vive nella card "chrome": si crea la prima volta che quella card esiste
+function ensureMini() {
+  if (mini || !hero || !miniCanvas.isConnected) return;
+  try { mini = new LiquidSphere(miniCanvas, { seed: 7.3, detail: 110, scale: 1.35, dark: true }); } catch (err) { /* niente WebGL */ }
+}
 
 /* ───────────── disegno di tutte le parti che dipendono dai brani ───────────── */
 const miniCanvas = document.createElement('canvas');
 miniCanvas.id = 'mini-sphere';
+
+// descrizioni delle card: testo semplice, *parole tra asterischi* = evidenziate, a capo = a capo
+const md = (txt) => esc(txt).replace(/\*([^*\n]+)\*/g, '<em>$1</em>').replace(/\n/g, '<br>');
+
+const STYLE_CLASS = { paper: '', chrome: 'media', black: 'black', orange: 'orange', lines: 'ver' };
+function cardHTML(c) {
+  const t = byId[c.id];
+  const label = (c.title || t.title).toUpperCase();
+  const words = label.split(/[ _]/).filter(Boolean);
+  const title = words.length > 1 ? `${esc(words.slice(0, -1).join('_'))}_<br>${esc(words.at(-1))}` : esc(label);
+  const r = state.avg.get(t.id);
+  const desc = c.html ?? (r ? `<em>${r.avg.toFixed(1)} ★</em> su ${r.votes} vot${r.votes === 1 ? 'o' : 'i'}. ${t.tags[0]} del ${t.year}.` : `${t.tags[0]} · ${t.year}. Premi play per ascoltarlo.`);
+  const extra = {
+    paper: `<button class="mini-btn" data-play="${t.id}">PLAY_TRK_${pad(t.n)}</button>`,
+    chrome: '<div class="media-box"></div>',
+    black: '<div class="avail"><span class="star">✱</span> DISPONIBILE_ORA</div>',
+    orange: `<div class="big-rate"><b>${r ? r.avg.toFixed(1) : '✱'}</b><span>${r ? `★ · ${r.votes} VOT${r.votes === 1 ? 'O' : 'I'}` : 'NUOVA_USCITA'}</span></div>`,
+    lines: `<div class="ver-row"><span class="micro">VER: ${t.year}.DEMO</span><span class="verbar"><i></i></span></div>`,
+  }[c.style] || '';
+  return `
+    <article class="card ${STYLE_CLASS[c.style] ?? ''}${isVisible(t.id) ? '' : ' is-hidden'}" data-slot="${c.slot}" data-style="${c.style}" data-track="${t.id}">
+      <header>
+        <h3>${title}</h3>
+        <button class="round" data-play="${t.id}" aria-label="Riproduci ${esc(t.title)}">${c.style === 'black' ? '↗' : '▶'}</button>
+      </header>
+      <p class="desc">${desc}</p>
+      <div class="tags">${[t.year, ...t.tags].map((x) => `<span>${x}</span>`).join('')}<span data-dur-of="${t.id}">${fmt(t.dur)}</span></div>
+      ${extra}
+      ${state.admin && state.cms ? `<button class="card-edit" data-edit-card="${c.slot}">✎ MODIFICA</button>` : ''}
+    </article>`;
+}
 
 function render() {
   const currentId = TRACKS[current]?.id;
@@ -94,44 +134,38 @@ function render() {
       <span class="cell-meta">${t.year} · <span data-dur-of="${t.id}">${fmt(t.dur)}</span></span>
     </button>`).join('');
 
-  // in evidenza: scelti in tracks.js, poi i più votati, poi i più recenti
-  const featured = FEATURED.filter((f) => byId[f.id] && isVisible(f.id));
-  const byVotes = TRACKS.filter((t) => isVisible(t.id) && state.avg.get(t.id))
-    .sort((a, b) => state.avg.get(b.id).avg - state.avg.get(a.id).avg || state.avg.get(b.id).votes - state.avg.get(a.id).votes);
-  for (const t of [...byVotes, ...TRACKS.filter((x) => isVisible(x.id))]) {
-    if (featured.length >= 4) break;
-    if (!featured.some((f) => f.id === t.id)) {
-      const r = state.avg.get(t.id);
-      featured.push({ id: t.id, desc: r ? `<em>${r.avg.toFixed(1)} ★</em> su ${r.votes} vot${r.votes === 1 ? 'o' : 'i'}. ${t.tags[0]} del ${t.year}.` : `${t.tags[0]} · ${t.year}. Premi play per ascoltarlo.` });
-    }
-  }
-  const cardStyles = ['', 'media', 'black', 'ver'];
-  $('#projects').innerHTML = featured.map((f, i) => {
-    const t = byId[f.id];
-    const words = t.title.toUpperCase().split(/[ _]/);
-    const title = words.length > 1 ? `${esc(words.slice(0, -1).join('_'))}_<br>${esc(words.at(-1))}` : esc(words[0]);
-    return `
-    <article class="card ${cardStyles[i]}">
-      <header>
-        <h3>${title}</h3>
-        <button class="round" data-play="${t.id}" aria-label="Riproduci ${esc(t.title)}">${i === 2 ? '↗' : '▶'}</button>
-      </header>
-      <p class="desc">${f.desc}</p>
-      <div class="tags">${[t.year, ...t.tags].map((x) => `<span>${x}</span>`).join('')}<span data-dur-of="${t.id}">${fmt(t.dur)}</span></div>
-      ${i === 1 ? '<div class="media-box"></div>' : ''}
-      ${i === 0 ? `<button class="mini-btn" data-play="${t.id}">PLAY_TRK_${pad(t.n)}</button>` : ''}
-      ${i === 2 ? '<div class="avail"><span class="star">✱</span> DISPONIBILE_ORA</div>' : ''}
-      ${i === 3 ? `<div class="ver-row"><span class="micro">VER: ${t.year}.DEMO</span><span class="verbar"><i></i></span></div>` : ''}
-    </article>`;
-  }).join('');
-  $('.media-box')?.append(miniCanvas);   // la mini sfera si sposta, non si ricrea
+  // in evidenza: 4 posti. Per ognuno: la card salvata dall'admin, altrimenti scelte in tracks.js,
+  // poi i più votati, poi i più recenti.
+  const visibleIds = new Set(TRACKS.filter((t) => isVisible(t.id)).map((t) => t.id));
+  const saved = new Map(state.featured.filter((f) => f.track_id && byId[f.track_id] && (visibleIds.has(f.track_id) || state.admin)).map((f) => [f.slot, f]));
+  const used = new Set([...saved.values()].map((f) => f.track_id));
+  const pool = [
+    ...FEATURED.filter((f) => visibleIds.has(f.id)).map((f) => ({ id: f.id, html: f.desc })),
+    ...TRACKS.filter((t) => visibleIds.has(t.id) && state.avg.get(t.id))
+      .sort((a, b) => state.avg.get(b.id).avg - state.avg.get(a.id).avg || state.avg.get(b.id).votes - state.avg.get(a.id).votes)
+      .map((t) => ({ id: t.id })),
+    ...TRACKS.filter((t) => visibleIds.has(t.id)).map((t) => ({ id: t.id })),
+  ].filter((f) => !used.has(f.id) && (used.add(f.id), true));
+  const DEFAULT_STYLE = ['paper', 'chrome', 'black', 'lines'];
+  const cards = [1, 2, 3, 4].map((slot) => {
+    const f = saved.get(slot);
+    if (f) return { slot, id: f.track_id, title: f.title, html: f.description != null ? md(f.description) : null, style: f.style || DEFAULT_STYLE[slot - 1], saved: true };
+    const auto = pool.shift();
+    return auto && { slot, id: auto.id, html: auto.html, style: DEFAULT_STYLE[slot - 1] };
+  }).filter(Boolean);
+  $('#projects').innerHTML = cards.map(cardHTML).join('');
+  $$('#projects .media-box').forEach((box, k) => { if (k === 0) box.append(miniCanvas); else box.classList.add('static'); });
+  ensureMini();
 
   // tracklist (schermata 3)
   const hiddenCount = ALL.filter((t) => !isVisible(t.id)).length;
   $('#admin-bar').hidden = !state.admin;
-  $('#admin-bar').innerHTML = `<b>✱ ADMIN</b><span>${ALL.length - hiddenCount}/${ALL.length} VISIBILI A TUTTI · ${hiddenCount} NASCOST${hiddenCount === 1 ? 'O' : 'I'}</span>`;
+  $('#admin-bar').innerHTML = `<b>✱ ADMIN</b><span class="ab-info">${ALL.length - hiddenCount}/${ALL.length} VISIBILI · ${hiddenCount} NASCOST${hiddenCount === 1 ? 'O' : 'I'}${state.cms ? ' · TRASCINA ⠿ PER RIORDINARE' : ''}</span>`
+    + (!state.admin ? '' : state.cms ? '<button class="ab-btn" data-upload>+ CARICA BRANI</button>' : '<span class="ab-warn">LANCIA supabase/002_admin.sql PER ATTIVARE UPLOAD, ORDINE E CARD</span>');
+  document.body.classList.toggle('cms', state.admin && state.cms);
   $('#tracklist').innerHTML = TRACKS.map((t, i) => `
-    <li class="${i === current ? 'on' : ''}${isVisible(t.id) ? '' : ' is-hidden'}">
+    <li class="${i === current ? 'on' : ''}${isVisible(t.id) ? '' : ' is-hidden'}" data-id="${t.id}">
+      ${state.admin && state.cms ? '<span class="drag" data-drag title="Trascina per riordinare" aria-hidden="true">⠿</span>' : ''}
       <button class="tl-main" data-play="${t.id}">
         <span class="tl-n">${pad(i + 1)}</span>
         <span class="tl-t">${esc(t.title)}</span>
@@ -140,6 +174,7 @@ function render() {
         <span class="tl-d" data-dur-of="${t.id}">${fmt(t.dur)}</span>
       </button>
       ${starsHTML(t.id)}
+      ${state.admin && state.cms ? `<button class="tl-edit" data-edit-track="${t.id}" title="Modifica titolo, anno, tipo o elimina" aria-label="Modifica ${esc(t.title)}">✎</button>` : ''}
       ${state.admin ? `<button class="vis" data-vis="${t.id}" aria-pressed="${isVisible(t.id)}" title="${isVisible(t.id) ? 'Visibile a tutti: clicca per nasconderlo' : 'Nascosto: lo vedi solo tu. Clicca per pubblicarlo'}">${isVisible(t.id) ? '● ON' : '○ OFF'}</button>` : ''}
     </li>`).join('');
 
@@ -148,17 +183,22 @@ function render() {
 }
 
 /* ───────────── durate mancanti: lette dai metadati degli mp3 ───────────── */
+function loadDurations() {
+  ALL.filter((t) => !t.dur && !t.durLoading).forEach((t) => {
+    t.durLoading = true;
+    const a = new Audio();
+    a.preload = 'metadata';
+    a.crossOrigin = 'anonymous';
+    a.addEventListener('loadedmetadata', () => { t.dur = Math.round(a.duration); showDur(t); a.src = ''; }, { once: true });
+    a.src = src(t);
+  });
+}
 function showDur(t) {
   $$(`[data-dur-of="${t.id}"]`).forEach((el) => (el.textContent = fmt(t.dur)));
   const total = TRACKS.reduce((a, x) => a + (x.dur || 0), 0);
   $$('[data-stat="total"]').forEach((el) => (el.textContent = `${Math.round(total / 60)} MIN`));
 }
-ALL.filter((t) => !t.dur).forEach((t) => {
-  const a = new Audio();
-  a.preload = 'metadata';
-  a.addEventListener('loadedmetadata', () => { t.dur = Math.round(a.duration); showDur(t); a.src = ''; }, { once: true });
-  a.src = src(t);
-});
+loadDurations();
 
 /* ───────────── player + analisi ───────────── */
 function initAudio() {
@@ -223,7 +263,8 @@ $$('[data-action="prev"]').forEach((b) => b.addEventListener('click', () => {
 $('#listen').addEventListener('click', () => { initAudio(); current < 0 ? load(0) : play(); });
 audio.addEventListener('ended', () => load(current + 1));
 document.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && !/INPUT|TEXTAREA|BUTTON/.test(document.activeElement.tagName) && !$('#auth').open) { e.preventDefault(); toggle(); }
+  const el = document.activeElement;
+  if (e.code === 'Space' && !/INPUT|TEXTAREA|BUTTON|SELECT/.test(el.tagName) && !el.isContentEditable && !document.querySelector('dialog[open]')) { e.preventDefault(); toggle(); }
 });
 
 const setPlaying = (on) => {
@@ -269,15 +310,38 @@ function paintAccount() {
 }
 
 async function refreshData() {
-  const [vis, avg, admin, mine] = await Promise.all([
+  const soft = (p) => p.catch((err) => { console.warn('Supabase', err); return null; });
+  const [vis, avg, admin, mine, rows, featured] = await Promise.all([
     backend.api.visibility(),
     backend.api.ratings(),
     state.session ? backend.api.isAdmin() : false,
     state.session ? backend.api.myRatings() : new Map(),
+    soft(backend.api.tracks()),
+    soft(backend.api.featured()),
   ]);
-  Object.assign(state, { vis, avg, admin, mine });
+  Object.assign(state, { vis, avg, admin, mine, cms: rows !== null, featured: featured || [] });
+  if (rows?.length) setTracks(rows.map(fromRow));
   render();
   paintAccount();
+  if (admin && state.cms) loadAdmin();
+}
+
+// sostituisce l'elenco dei brani mantenendo le durate già lette
+function setTracks(list) {
+  const old = new Map(ALL.map((t) => [t.id, t]));
+  ALL = list.map((t) => ({ ...t, dur: t.dur || old.get(t.id)?.dur || 0 }));
+  loadDurations();
+}
+
+// strumenti admin (upload, riordino, modifica card): caricati solo per l'admin
+let adminLoaded = null;
+function loadAdmin() {
+  adminLoaded ??= import('./admin.js').then((m) => m.init({
+    state, api: backend.api, explain: backend.explain, render, esc, md,
+    get all() { return ALL; },
+    setTracks, byId: (id) => ALL.find((t) => t.id === id),
+    reload: () => refreshData(),
+  })).catch((err) => { adminLoaded = null; console.warn('Pannello admin non caricato', err); });
 }
 
 async function setupBackend() {
@@ -373,14 +437,13 @@ document.addEventListener('click', async (e) => {
 setupBackend();
 
 /* ───────────── sfere + visualizzatore ───────────── */
-let hero, mini;
 try {
   hero = new LiquidSphere($('#sphere'), { seed: 0, detail: 180 });
-  if (miniCanvas.isConnected) mini = new LiquidSphere(miniCanvas, { seed: 7.3, detail: 110, scale: 1.35, dark: true });
 } catch (err) {
   console.warn('WebGL non disponibile', err);
   document.body.classList.add('no-webgl');
 }
+ensureMini();
 
 window.addEventListener('themechange', (e) => hero?.setTheme(e.detail === 'dark'));
 hero?.setTheme(root.dataset.theme === 'dark');
