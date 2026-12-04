@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clash Tracker · ace1af</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600&family=Space+Mono&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="clash.css">
+</head>
+<body>
+  <header class="top">
+    <a class="back" href="../">← ace1af</a>
+    <h1>CLASH<span>TRACKER</span></h1>
+    <p class="sub">Trofei ladder e ranked nel tempo. Aggiornato ogni 5 minuti.</p>
+  </header>
+
+  <main>
+    <section id="cards" class="cards"><p class="muted">Caricamento…</p></section>
+
+    <nav class="ranges" id="ranges">
+      <button data-days="1">24 ore</button>
+      <button data-days="7" class="on">7 giorni</button>
+      <button data-days="30">30 giorni</button>
+      <button data-days="365">1 anno</button>
+      <button data-days="0">Tutto</button>
+    </nav>
+
+    <section class="panel">
+      <h2>Trofei ladder</h2>
+      <div class="chart"><canvas id="c-ladder"></canvas></div>
+    </section>
+    <section class="panel">
+      <h2>Ranked · Path of Legends</h2>
+      <div class="chart"><canvas id="c-ranked"></canvas></div>
+    </section>
+    <section class="panel two">
+      <div>
+        <h2>Livello</h2>
+        <div class="chart small"><canvas id="c-level"></canvas></div>
+      </div>
+      <div>
+        <h2>Vittorie totali</h2>
+        <div class="chart small"><canvas id="c-wins"></canvas></div>
+      </div>
+    </section>
+    <p class="muted foot">Dati: API ufficiale Clash Royale tramite il proxy di RoyaleAPI. Le fasce chiare mostrano minimo e massimo dei trofei nei periodi compattati.</p>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script type="module" src="clash.js"></script>
+</body>
+</html>

@@ -101,3 +101,14 @@ Entra con il tuo account admin: nella sezione Player compare la barra arancione.
 
 Da quando lanci l'aggiornamento 002, l'elenco dei brani lo legge il sito dal database (e lo modifichi
 dal pannello): `data/tracks.json` resta solo come riserva se Supabase non risponde.
+
+## Clash Tracker (`/clash`)
+
+Pagina con l'andamento dei trofei Clash Royale (ladder e ranked), su `ace1af.github.io/clash`.
+Usa lo stesso progetto Supabase del sito. Per attivarla una volta:
+
+1. Supabase → Database → Extensions: attiva `pg_cron` e `pg_net`.
+2. SQL Editor: `select vault.create_secret('CHIAVE_API_CLASH', 'cr_api_key');` (la chiave non va mai nel repository).
+3. SQL Editor: incolla `supabase/003_clash.sql` → Run.
+
+Aggiungere un amico: `select public.cr_add_player('#TAG');` nel SQL Editor.
