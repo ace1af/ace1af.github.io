@@ -1,70 +1,82 @@
-// Tracker Clash Royale: legge giocatori e storico da Supabase (sola lettura) e disegna i grafici.
-// progetto Supabase "cela clash tracker" (separato dal sito di musica). La publishable key permette solo di leggere.
+// Tracker Clash Royale: legge da Supabase (sola lettura, API REST) e disegna un grafico principale interattivo.
+// Progetto Supabase "cela clash tracker" (separato dal sito di musica). La publishable key permette solo di leggere.
 const SUPABASE = {
   url: 'https://upylfcisqsjypxlwowrt.supabase.co',
   anonKey: 'sb_publishable_8j3gd2Lt6fGClPSGufuIVg_4g2Y0a03',
 };
 
-const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-const db = createClient(SUPABASE.url, SUPABASE.anonKey);
+const COLORS = ['#ff6a2b', '#4d7cff', '#22c58b', '#c06bff', '#ffc83d', '#ff3d7f', '#22c3e6', '#a3e635',
+  '#ff9e6b', '#8fa2ff', '#f472b6', '#2dd4bf', '#fbbf24', '#e879f9', '#94a3b8', '#fb7185'];
+const METRICS = {
+  ladder: { label: 'Trofei ladder' },
+  ranked: { label: 'Ranked' },
+  level:  { label: 'Livello' },
+  wins:   { label: 'Vittorie totali' },
+};
 
-const COLORS = ['#ff5b1f', '#2f5bff', '#12a46b', '#c03cff', '#e0a100', '#ff2d6f', '#00a3c4', '#6b6b66', '#8b4a1c', '#7fbf00', '#1b2a8f', '#ff9ec7'];
-// Ranked: l'API dà la lega (1, 2, 3…); i punti compaiono solo nell'ultima lega, altrimenti sono 0
-const league = (n) => n ? `Lega ${n}` : '—';
-const charts = {};
-let players = [];
+const state = {
+  metric: localStorage.getItem('clash-metric') || 'ladder',
+  days: Number(localStorage.getItem('clash-days') ?? 7),
+  hidden: new Set(JSON.parse(localStorage.getItem('clash-hidden') || '[]')),
+  players: [], hist: [], battles: [], marks: [], seasons: [],
+};
+let chart = null;
 
+// ─────────── utilità ───────────
+const $ = (id) => document.getElementById(id);
 const fmt = (n) => (n ?? n === 0) ? Number(n).toLocaleString('it-IT') : '—';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const league = (n) => n ? `Lega ${n}` : '—';
 const ago = (t) => {
   if (!t) return 'mai';
   const m = Math.round((Date.now() - new Date(t)) / 60000);
   return m < 1 ? 'adesso' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.round(m / 60)} h fa` : `${Math.round(m / 1440)} g fa`;
 };
-const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const fromDate = () => state.days ? new Date(Date.now() - state.days * 864e5) : new Date(0);
+const save = () => {
+  localStorage.setItem('clash-metric', state.metric);
+  localStorage.setItem('clash-days', state.days);
+  localStorage.setItem('clash-hidden', JSON.stringify([...state.hidden]));
+};
 
-async function loadPlayers() {
-  const { data, error } = await db.from('cr_players').select('*').eq('active', true).order('added_at');
-  if (error) throw error;
-  players = data.map((p, i) => ({ ...p, color: COLORS[i % COLORS.length] }));
-}
-
-async function loadHistory(days) {
-  const rows = [];
-  const from = days ? new Date(Date.now() - days * 864e5).toISOString() : '1970-01-01';
-  for (let off = 0; ; off += 1000) {
-    const { data, error } = await db.from('cr_snapshots').select('*')
-      .gte('ts', from).order('ts').range(off, off + 999);
-    if (error) throw error;
-    rows.push(...data);
-    if (data.length < 1000) break;
-  }
-  return rows;
-}
-
-async function loadAll(table, query) {
+// lettura REST da Supabase, a pagine da 1000 righe
+async function rest(table, params = '', optional = false) {
   const rows = [];
   for (let off = 0; ; off += 1000) {
-    const { data, error } = await query(db.from(table).select('*')).range(off, off + 999);
-    if (error) { if (error.code === '42P01' || /schema cache/.test(error.message)) return []; throw error; }
+    const r = await fetch(`${SUPABASE.url}/rest/v1/${table}?select=*${params}&limit=1000&offset=${off}`, {
+      headers: { apikey: SUPABASE.anonKey, Authorization: `Bearer ${SUPABASE.anonKey}` },
+    });
+    if (!r.ok) {
+      if (optional) return [];
+      const e = await r.json().catch(() => ({}));
+      throw new Error(e.message || `HTTP ${r.status} su ${table}`);
+    }
+    const data = await r.json();
     rows.push(...data);
-    if (data.length < 1000) break;
+    if (data.length < 1000) return rows;
   }
-  return rows;
 }
 
-// Ranked: l'API dà solo vittoria/sconfitta e lega di ogni partita. Gli scalini sono ricostruiti:
-// +1 a vittoria, -1 a sconfitta (mai sotto 0), da 0 quando cambia la lega.
-// I "punti fermi" (cr_ranked_marks: calibrazione a mano o inizio stagione) fissano lega e scalino in un momento preciso.
-let marks = [];
-function rankedSeries(battles, tag) {
+// coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase)
+function ladder(d = {}) {
+  const roads = Object.entries(d.progress || {}).filter(([k]) => k.startsWith('seasonal-trophy-road-'));
+  const cur = roads.filter(([, v]) => (v?.bestTrophies || 0) > 0).sort(([a], [b]) => b.localeCompare(a))[0];
+  const best = Math.max(d.bestTrophies || 0, ...roads.map(([, v]) => v?.bestTrophies || 0));
+  return { now: cur ? Math.max(d.trophies || 0, cur[1].trophies) : d.trophies, best: best || null };
+}
+
+// Ranked: l'API dà solo vittoria/sconfitta e lega. Scalini ricostruiti: +1 vittoria, −1 sconfitta (mai sotto 0),
+// da 0 a ogni cambio di lega; i punti fermi (calibrazione / inizio stagione) fissano lega e scalino.
+function rankedSeries(tag) {
   const ev = [
-    ...battles.filter((b) => b.tag === tag && b.league).map((b) => ({ t: b.battle_time, b })),
-    ...marks.filter((m) => !m.tag || m.tag === tag).map((m) => ({ t: m.at, m })),
+    ...state.battles.filter((b) => b.tag === tag && b.league).map((b) => ({ t: b.battle_time, b })),
+    ...state.marks.filter((m) => !m.tag || m.tag === tag).map((m) => ({ t: m.at, m })),
   ].sort((a, b) => new Date(a.t) - new Date(b.t));
   const out = [];
   let lg = null, steps = 0, w = 0, l = 0, exact = false;
   for (const e of ev) {
     if (e.m) {
+      if (new Date(e.t) > new Date()) continue;   // punto fermo nel futuro (es. prossima stagione)
       if (e.m.league) lg = e.m.league;
       steps = e.m.steps; w = 0; l = 0; exact = true;
       if (lg) out.push({ x: e.t, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, mark: e.m.kind });
@@ -78,166 +90,329 @@ function rankedSeries(battles, tag) {
   return out;
 }
 
-function drawRanked(battles, hist, from) {
-  const datasets = [];
-  for (const p of players) {
-    let pts = rankedSeries(battles, p.tag);
-    if (!pts.length) {   // nessuna partita ranked salvata: uso la lega dei profili
-      pts = hist.filter((r) => r.tag === p.tag && r.pol_league).map((r) => ({ x: r.ts, y: r.pol_league, lg: r.pol_league, steps: null }));
-    }
+// valore attuale di un giocatore per la metrica scelta (per chip e classifica)
+function current(p, metric = state.metric) {
+  const d = p.last_data || {};
+  if (metric === 'ladder') return ladder(d).now;
+  if (metric === 'level') return d.expLevel;
+  if (metric === 'wins') return d.wins;
+  const r = rankedSeries(p.tag).at(-1);
+  return r ? r.lg + r.steps / 100 : d.currentPathOfLegendSeasonResult?.leagueNumber || null;
+}
+function currentLabel(p) {
+  if (state.metric !== 'ranked') return fmt(current(p));
+  const r = rankedSeries(p.tag).at(-1);
+  if (r) return `L${r.lg} · ${r.steps}${r.exact ? '' : '*'}`;
+  const lg = p.last_data?.currentPathOfLegendSeasonResult?.leagueNumber;
+  return lg ? `L${lg}` : '—';
+}
+
+// ─────────── grafico ───────────
+function series(p) {
+  const from = fromDate();
+  const nowIso = new Date().toISOString();
+  const mine = state.hist.filter((r) => r.tag === p.tag);
+  const extend = (pts) => (pts.length ? [...pts, { ...pts.at(-1), x: nowIso, now: true }] : pts);
+  const field = { ladder: 'trophies', level: 'exp_level', wins: 'wins' }[state.metric];
+  if (state.metric === 'ranked') {
+    let pts = rankedSeries(p.tag);
+    if (!pts.length) pts = mine.filter((r) => r.pol_league).map((r) => ({ x: r.ts, y: r.pol_league, lg: r.pol_league, steps: null }));
+    // tieni l'ultimo punto prima del periodo, così la linea parte dal bordo sinistro
+    const before = pts.filter((q) => new Date(q.x) < from).at(-1);
     pts = pts.filter((q) => new Date(q.x) >= from);
-    if (pts.length) pts.push({ ...pts.at(-1), x: new Date().toISOString(), now: true });
-    datasets.push({ label: p.name || p.tag, data: pts, borderColor: p.color, backgroundColor: p.color, borderWidth: 2, pointRadius: (c) => c.raw?.now ? 0 : 3, stepped: true });
+    if (before) pts.unshift({ ...before, x: from.toISOString(), edge: true });
+    return { main: extend(pts) };
   }
-  charts['c-ranked']?.destroy();
-  charts['c-ranked'] = new Chart(document.getElementById('c-ranked'), {
-    type: 'line', data: { datasets },
+  const rows = mine.filter((r) => r[field] != null);
+  const main = extend(rows.map((r) => ({ x: r.ts, y: r[field] })));
+  if (state.metric !== 'ladder' || !rows.some((r) => r.trophies_min !== r.trophies_max)) return { main };
+  return {
+    main,
+    max: rows.map((r) => ({ x: r.ts, y: r.trophies_max ?? r.trophies })),
+    min: rows.map((r) => ({ x: r.ts, y: r.trophies_min ?? r.trophies })),
+  };
+}
+
+// etichetta con il nome alla fine di ogni linea (quando i giocatori visibili sono pochi)
+const endLabels = {
+  id: 'endLabels',
+  afterDatasetsDraw(c) {
+    const vis = c.data.datasets.filter((d, i) => !d._band && c.isDatasetVisible(i));
+    if (!vis.length || vis.length > 8) return;
+    const { ctx, chartArea } = c;
+    const placed = [];
+    ctx.save();
+    ctx.font = '600 11px Inter, system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    c.data.datasets.forEach((d, i) => {
+      if (d._band || !c.isDatasetVisible(i)) return;
+      const pt = c.getDatasetMeta(i).data.at(-1);
+      if (!pt) return;
+      let y = Math.min(Math.max(pt.y, chartArea.top + 6), chartArea.bottom - 6);
+      while (placed.some((py) => Math.abs(py - y) < 13)) y += 13;
+      placed.push(y);
+      ctx.fillStyle = d.borderColor;
+      ctx.fillText(d.label, chartArea.right + 8, y);
+    });
+    ctx.restore();
+  },
+};
+
+// linea verticale che segue il dito / il mouse
+const crosshair = {
+  id: 'crosshair',
+  afterDraw(c) {
+    const a = c.tooltip?.getActiveElements?.()[0];
+    if (!a) return;
+    const { ctx, chartArea } = c;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,.18)';
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(a.element.x, chartArea.top);
+    ctx.lineTo(a.element.x, chartArea.bottom);
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+
+function tooltipLabel(it) {
+  const r = it.raw;
+  if (state.metric !== 'ranked') return ` ${it.dataset.label}: ${fmt(r.y)}`;
+  const step = r.steps == null ? '' : ` · scalino ${r.steps}${r.exact ? '' : ' (stima)'} · ${r.w}V ${r.l}S`;
+  const what = r.mark ? ` · ${r.mark === 'manuale' ? 'calibrato' : 'inizio stagione'}`
+    : r.res && !r.now && !r.edge ? ` · ${r.res === 'win' ? 'vinta' : r.res === 'loss' ? 'persa' : 'pari'}${r.opp ? ' vs ' + r.opp : ''}` : '';
+  return ` ${it.dataset.label}: ${league(r.lg)}${step}${what}`;
+}
+
+function drawChart() {
+  const datasets = [];
+  for (const p of state.players) {
+    const s = series(p);
+    const hidden = state.hidden.has(p.tag);
+    if (s.max) {
+      datasets.push({ label: p.name, _tag: p.tag, _band: true, data: s.max, hidden, borderWidth: 0, pointRadius: 0, stepped: true, fill: false });
+      datasets.push({ label: p.name, _tag: p.tag, _band: true, data: s.min, hidden, borderWidth: 0, pointRadius: 0, stepped: true, fill: '-1', backgroundColor: p.color + '26' });
+    }
+    datasets.push({
+      label: p.name || p.tag, _tag: p.tag, data: s.main, hidden,
+      borderColor: p.color, backgroundColor: p.color, borderWidth: 2.4, stepped: true,
+      pointRadius: (c) => (c.raw?.now || c.raw?.edge ? 0 : state.metric === 'ranked' ? 2.5 : 0),
+      pointHoverRadius: 5, pointBackgroundColor: p.color, pointBorderWidth: 0,
+    });
+  }
+  applyFill(datasets);
+
+  const visible = datasets.filter((d) => !d._band && !d.hidden).length;
+  const labels = visible && visible <= 8;
+  const yTicks = state.metric === 'ranked'
+    ? { stepSize: 1, callback: (v) => (Number.isInteger(v) ? league(v) : '') }
+    : { callback: (v) => fmt(v) };
+
+  if (chart) chart.destroy();
+  chart = new Chart($('chart'), {
+    type: 'line',
+    data: { datasets },
+    plugins: [glow, endLabels, crosshair],
     options: {
-      maintainAspectRatio: false, animation: false, interaction: { mode: 'nearest', intersect: false },
+      maintainAspectRatio: false, animation: { duration: 350 },
+      layout: { padding: { right: labels ? 86 : 4, top: 6 } },
+      interaction: { mode: 'nearest', intersect: false },
       scales: {
-        x: { type: 'time', grid: { color: css('--line') }, ticks: { color: css('--muted') } },
-        y: { grid: { color: css('--line') }, ticks: { color: css('--muted'), stepSize: 1, callback: (v) => Number.isInteger(v) ? league(v) : '' } },
+        x: {
+          type: 'time',
+          time: { tooltipFormat: 'dd/MM HH:mm', displayFormats: { minute: 'HH:mm', hour: 'HH:mm', day: 'dd/MM', week: 'dd/MM', month: 'MM/yy', quarter: 'MM/yy', year: 'yyyy' } },
+          grid: { color: 'rgba(255,255,255,.04)' }, border: { display: false },
+          ticks: { color: '#5a5f6d', maxRotation: 0, autoSkipPadding: 18, font: { family: 'Space Mono', size: 10 } },
+          min: state.days ? fromDate() : undefined, max: new Date(),
+        },
+        y: {
+          grace: '6%', position: 'left', grid: { color: 'rgba(255,255,255,.05)' }, border: { display: false },
+          ticks: { color: '#8b8f9c', font: { family: 'Space Mono', size: 10 }, ...yTicks },
+        },
       },
       plugins: {
-        legend: { labels: { color: css('--ink') } },
-        tooltip: { callbacks: { label: (it) => {
-          const r = it.raw;
-          const step = r.steps == null ? '' : ` · scalino ${r.steps}${r.exact ? '' : ' (stima)'} · ${r.w}V ${r.l}S`;
-          const res = r.mark ? ` · ${r.mark === 'stagione' || r.mark === 'auto' ? 'inizio stagione' : 'calibrato'}` : r.res && !r.now ? ` · ${r.res === 'win' ? 'vinta' : r.res === 'loss' ? 'persa' : 'pari'}${r.opp ? ' vs ' + r.opp : ''}` : '';
-          return `${it.dataset.label}: ${league(r.lg)}${step}${res}`;
-        } } },
+        legend: { display: false },
+        tooltip: {
+          filter: (it) => !it.dataset._band,
+          backgroundColor: 'rgba(18,21,29,.96)', borderColor: '#2c3242', borderWidth: 1, padding: 10, cornerRadius: 10,
+          titleFont: { family: 'Space Mono', size: 11 }, bodyFont: { family: 'Inter', size: 12, weight: '600' },
+          usePointStyle: true, boxPadding: 4,
+          callbacks: { label: tooltipLabel },
+        },
       },
     },
   });
+  $('empty').hidden = visible > 0;
 }
 
-function renderRankedTable(battles, from) {
-  const el = document.getElementById('ranked-table');
-  const rows = players.map((p) => {
-    const mine = battles.filter((b) => b.tag === p.tag && new Date(b.battle_time) >= from);
-    const w = mine.filter((b) => b.result === 'win').length, l = mine.filter((b) => b.result === 'loss').length;
-    const last = mine.slice(-10).map((b) => `<span class="${b.result}">${b.result === 'win' ? 'V' : b.result === 'loss' ? 'S' : '='}</span>`).join('');
-    const s = rankedSeries(battles, p.tag).at(-1);
-    return { p, w, l, last, s };
-  }).filter((r) => r.w + r.l);
-  el.innerHTML = rows.length ? `<table><tr><th>Giocatore</th><th>Lega</th><th>Scalino</th><th>V</th><th>S</th><th>%</th><th>Ultime</th></tr>${rows.map((r) =>
-    `<tr><td style="color:${r.p.color}">${esc(r.p.name)}</td><td>${league(r.s?.lg)}</td><td>${r.s?.steps ?? '—'}${r.s && !r.s.exact ? '*' : ''}</td><td>${r.w}</td><td>${r.l}</td><td>${Math.round(r.w * 100 / (r.w + r.l))}%</td><td class="form">${r.last}</td></tr>`).join('')}</table>
-    <p class="muted note">Gli scalini sono ricostruiti dalle partite (+1 vittoria, −1 sconfitta) partendo da un punto fermo: calibrazione, inizio stagione o cambio di lega. * = stima, manca ancora un punto fermo.</p>`
-    : '<p class="muted">Ancora nessuna partita ranked salvata nel periodo scelto.</p>';
+// con pochi giocatori visibili le linee diventano più spesse e "luminose": il grafico si riscala da solo sui visibili
+function applyFill(datasets) {
+  const vis = datasets.filter((d) => !d._band && !d.hidden).length;
+  for (const d of datasets) if (!d._band) d.borderWidth = vis === 1 ? 3.2 : vis <= 3 ? 2.8 : 2.2;
+}
+const glow = {
+  id: 'glow',
+  beforeDatasetDraw(c, { index }) {
+    const d = c.data.datasets[index];
+    c.ctx.save();
+    if (d._band) return;
+    const vis = c.data.datasets.filter((x, i) => !x._band && c.isDatasetVisible(i)).length;
+    c.ctx.shadowColor = d.borderColor;
+    c.ctx.shadowBlur = vis <= 3 ? 14 : 6;
+  },
+  afterDatasetDraw(c) { c.ctx.restore(); },
+};
+
+// mostra / nasconde senza ridisegnare tutto: Chart.js ricalcola la scala sui soli visibili
+function toggle(tag, solo = false) {
+  if (solo) {
+    const onlyThis = state.players.every((p) => (p.tag === tag) !== state.hidden.has(p.tag));
+    state.hidden = onlyThis ? new Set() : new Set(state.players.map((p) => p.tag).filter((t) => t !== tag));
+  } else if (state.hidden.has(tag)) state.hidden.delete(tag);
+  else state.hidden.add(tag);
+  save();
+  if (chart) {
+    chart.data.datasets.forEach((d, i) => chart.setDatasetVisibility(i, !state.hidden.has(d._tag)));
+    chart.data.datasets.forEach((d) => { d.hidden = state.hidden.has(d._tag); });
+    applyFill(chart.data.datasets);
+    const visible = chart.data.datasets.filter((d) => !d._band && !d.hidden).length;
+    chart.options.layout.padding.right = visible && visible <= 8 ? 86 : 4;
+    $('empty').hidden = visible > 0;
+    chart.update();
+  }
+  renderChips();
+  renderBoard();
 }
 
-function renderSeasons(seasons) {
-  const el = document.getElementById('seasons');
-  const keys = [...new Set(seasons.map((s) => s.season))].sort().reverse().slice(0, 6);
-  if (!keys.length) { el.innerHTML = '<p class="muted">Ancora nessuna stagione salvata.</p>'; return; }
-  const name = (k) => new Date(+k.slice(0, 4), +k.slice(4) - 1, 1).toLocaleDateString('it-IT', { month: 'short', year: '2-digit' });
-  el.innerHTML = `<table><tr><th>Giocatore</th>${keys.map((k) => `<th>${name(k)}</th>`).join('')}</tr>${players.map((p) =>
-    `<tr><td style="color:${p.color}">${esc(p.name)}</td>${keys.map((k) => {
-      const s = seasons.find((x) => x.tag === p.tag && x.season === k);
-      return `<td>${s ? fmt(s.trophies) + (s.best_trophies > s.trophies ? `<small> (max ${fmt(s.best_trophies)})</small>` : '') : '—'}</td>`;
-    }).join('')}</tr>`).join('')}</table>`;
+// ─────────── chip (legenda) ───────────
+function renderChips() {
+  const sorted = [...state.players].sort((a, b) => (current(b) ?? -1) - (current(a) ?? -1));
+  $('chips').innerHTML = sorted.map((p) => `
+    <button class="chip ${state.hidden.has(p.tag) ? 'off' : ''}" style="--c:${p.color}" data-tag="${esc(p.tag)}" title="${esc(p.tag)}">
+      <i></i>${esc(p.name || p.tag)} <b>${esc(currentLabel(p))}</b>
+    </button>`).join('');
 }
 
-// coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase)
-function ladder(d) {
-  const seas = Object.entries(d.progress || {})
-    .filter(([k, v]) => k.startsWith('seasonal-trophy-road-') && (v?.bestTrophies || 0) > 0)
-    .sort(([a], [b]) => b.localeCompare(a))[0];
-  const best = Math.max(d.bestTrophies || 0, ...Object.entries(d.progress || {})
-    .filter(([k]) => k.startsWith('seasonal-trophy-road-')).map(([, v]) => v?.bestTrophies || 0));
-  return { now: seas ? Math.max(d.trophies || 0, seas[1].trophies) : d.trophies, best: best || null };
+// tocco = mostra/nascondi, doppio tocco = solo lui
+function bindToggles(container) {
+  let timer = null, lastTag = null;
+  container.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-tag]');
+    if (!el) return;
+    const tag = el.dataset.tag;
+    if (timer && lastTag === tag) { clearTimeout(timer); timer = null; toggle(tag, true); return; }
+    lastTag = tag;
+    timer = setTimeout(() => { timer = null; toggle(tag); }, 230);
+  });
 }
 
-function renderCards(hist) {
-  const el = document.getElementById('cards');
-  if (!players.length) { el.innerHTML = '<p class="muted">Nessun giocatore ancora.</p>'; return; }
-  el.innerHTML = players.map((p) => {
+// ─────────── classifica ───────────
+function renderBoard() {
+  const from = fromDate();
+  const rows = state.players.map((p) => {
     const d = p.last_data || {};
     const lad = ladder(d);
-    const pol = d.currentPathOfLegendSeasonResult || {};
-    const mine = hist.filter((r) => r.tag === p.tag);
-    const first = mine[0];
+    const first = state.hist.find((r) => r.tag === p.tag && new Date(r.ts) >= from);
     const delta = first && lad.now != null ? lad.now - first.trophies : null;
-    const dl = delta == null ? '' : `<span class="delta ${delta >= 0 ? 'up' : 'down'}">${delta >= 0 ? '+' : ''}${fmt(delta)}</span>`;
-    const wr = d.wins != null && d.losses != null && d.wins + d.losses ? Math.round(d.wins * 100 / (d.wins + d.losses)) + '%' : '—';
-    return `<article class="card" style="--c:${p.color}">
-      <p class="name">${esc(p.name || p.tag)}</p>
-      <div class="meta">${esc(p.tag)} · ${esc(d.clan?.name || 'nessun clan')} · aggiornato ${ago(p.last_checked)}</div>
-      <div class="stats">
-        <div class="stat"><b>${fmt(lad.now)}</b><small>Trofei ${dl}</small></div>
-        <div class="stat"><b>${fmt(lad.best)}</b><small>Record</small></div>
-        <div class="stat"><b>${fmt(d.expLevel)}</b><small>Livello</small></div>
-        <div class="stat"><b>${esc(league(pol.leagueNumber))}</b><small>Ranked</small></div>
-        <div class="stat"><b>${pol.trophies ? fmt(pol.trophies) : esc(league(d.bestPathOfLegendSeasonResult?.leagueNumber))}</b><small>${pol.trophies ? 'Punti ranked' : 'Miglior lega'}</small></div>
-        <div class="stat"><b>${wr}</b><small>% vittorie</small></div>
-        <div class="stat"><b>${fmt(d.wins)}</b><small>Vittorie</small></div>
-        <div class="stat"><b>${fmt(d.threeCrownWins)}</b><small>3 corone</small></div>
-        <div class="stat"><b>${esc(d.currentFavouriteCard?.name || '—')}</b><small>Carta preferita</small></div>
-      </div>
-      ${p.last_error ? `<div class="err">Ultimo errore API: ${esc(p.last_error)}</div>` : ''}
-    </article>`;
+    const r = rankedSeries(p.tag).at(-1);
+    const lg = r?.lg || d.currentPathOfLegendSeasonResult?.leagueNumber;
+    const wr = d.wins + d.losses ? Math.round(d.wins * 100 / (d.wins + d.losses)) : null;
+    return { p, d, lad, delta, r, lg, wr };
+  }).sort((a, b) => (b.lad.now ?? -1) - (a.lad.now ?? -1));
+
+  $('board').innerHTML = rows.map((x, i) => {
+    const dl = x.delta == null ? '' : x.delta > 0 ? `<span class="up">▲ ${fmt(x.delta)}</span>` : x.delta < 0 ? `<span class="down">▼ ${fmt(-x.delta)}</span>` : '<span class="flat">=</span>';
+    const ranked = x.lg ? `L${x.lg}${x.r ? ' · ' + x.r.steps + (x.r.exact ? '' : '*') : ''}` : 'no ranked';
+    return `<button class="row ${state.hidden.has(x.p.tag) ? 'off' : ''}" style="--c:${x.p.color}" data-tag="${esc(x.p.tag)}">
+      <span class="pos">${i + 1}</span>
+      <span class="nm">${esc(x.p.name || x.p.tag)}</span>
+      <span class="tr">${fmt(x.lad.now)}</span>
+      <span class="meta">liv ${fmt(x.d.expLevel)} · ${ranked} · ${x.wr ?? '—'}% · ${esc(x.d.clan?.name || 'senza clan')}</span>
+      <span class="dl">${dl}</span>
+      ${x.p.last_error ? `<span class="err-row">errore API: ${esc(x.p.last_error)}</span>` : ''}
+    </button>`;
   }).join('');
 }
 
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-
-function draw(id, hist, field, { band = false, leagues = false } = {}) {
-  const datasets = [];
-  for (const p of players) {
-    const mine = hist.filter((r) => r.tag === p.tag && r[field] != null);
-    // con i dati "solo se cambia" la linea resta piatta fino a ora
-    const pts = mine.map((r) => ({ x: r.ts, y: r[field], t: r.pol_trophies }));
-    if (pts.length) pts.push({ x: new Date().toISOString(), y: pts.at(-1).y });
-    if (band) {
-      datasets.push({ label: p.name + ' max', data: mine.map((r) => ({ x: r.ts, y: r.trophies_max ?? r.trophies })), borderWidth: 0, pointRadius: 0, stepped: true, fill: false, hidden: false, _band: true });
-      datasets.push({ label: p.name + ' min', data: mine.map((r) => ({ x: r.ts, y: r.trophies_min ?? r.trophies })), borderWidth: 0, pointRadius: 0, stepped: true, fill: '-1', backgroundColor: p.color + '22', _band: true });
-    }
-    datasets.push({ label: p.name || p.tag, data: pts, borderColor: p.color, backgroundColor: p.color, borderWidth: 2, pointRadius: pts.length < 60 ? 2 : 0, stepped: true });
-  }
-  charts[id]?.destroy();
-  charts[id] = new Chart(document.getElementById(id), {
-    type: 'line',
-    data: { datasets },
-    options: {
-      maintainAspectRatio: false, animation: false, interaction: { mode: 'nearest', intersect: false },
-      scales: {
-        x: { type: 'time', grid: { color: css('--line') }, ticks: { color: css('--muted') } },
-        y: { grid: { color: css('--line') }, ticks: leagues
-          ? { color: css('--muted'), stepSize: 1, precision: 0, callback: (v) => league(v) }
-          : { color: css('--muted') } },
-      },
-      plugins: {
-        legend: { labels: { color: css('--ink'), filter: (it, d) => !d.datasets[it.datasetIndex]._band } },
-        tooltip: { filter: (it) => !it.dataset._band, callbacks: leagues ? { label: (it) => `${it.dataset.label}: ${league(it.raw.y)}${it.raw.t ? ' · ' + fmt(it.raw.t) + ' punti' : ''}` } : {} },
-      },
-    },
-  });
+// ─────────── tabelle ───────────
+function renderRankedTable() {
+  const from = fromDate();
+  const rows = state.players.map((p) => {
+    const mine = state.battles.filter((b) => b.tag === p.tag && new Date(b.battle_time) >= from);
+    const w = mine.filter((b) => b.result === 'win').length, l = mine.filter((b) => b.result === 'loss').length;
+    const last = mine.slice(-10).map((b) => `<span class="${b.result}">${b.result === 'win' ? 'V' : b.result === 'loss' ? 'S' : '='}</span>`).join('');
+    return { p, w, l, last, s: rankedSeries(p.tag).at(-1) };
+  }).filter((r) => r.w + r.l || r.s).sort((a, b) => (b.s?.y ?? 0) - (a.s?.y ?? 0));
+  $('ranked-table').innerHTML = rows.length ? `<table><tr><th>Giocatore</th><th>Lega</th><th>Scalino</th><th>V</th><th>S</th><th>%</th><th>Ultime</th></tr>${rows.map((r) =>
+    `<tr><td class="nm" style="color:${r.p.color}">${esc(r.p.name)}</td><td>${league(r.s?.lg)}</td><td>${r.s?.steps ?? '—'}${r.s && !r.s.exact ? '*' : ''}</td><td>${r.w}</td><td>${r.l}</td><td>${r.w + r.l ? Math.round(r.w * 100 / (r.w + r.l)) + '%' : '—'}</td><td class="form">${r.last}</td></tr>`).join('')}</table>
+    <p class="note">Scalini ricostruiti dalle partite (+1 vittoria, −1 sconfitta) a partire da calibrazione, inizio stagione o cambio di lega. * = stima. V/S nel periodo scelto.</p>`
+    : '<p class="muted">Ancora nessuna partita ranked salvata.</p>';
 }
 
-async function refresh(days) {
+function renderSeasons() {
+  const keys = [...new Set(state.seasons.map((s) => s.season))].sort().reverse().slice(0, 6);
+  if (!keys.length) { $('seasons').innerHTML = '<p class="muted">Ancora nessuna stagione salvata.</p>'; return; }
+  const name = (k) => new Date(+k.slice(0, 4), +k.slice(4) - 1, 1).toLocaleDateString('it-IT', { month: 'short', year: '2-digit' });
+  const ps = state.players.filter((p) => state.seasons.some((s) => s.tag === p.tag));
+  $('seasons').innerHTML = `<table><tr><th>Giocatore</th>${keys.map((k) => `<th>${name(k)}</th>`).join('')}</tr>${ps.map((p) =>
+    `<tr><td class="nm" style="color:${p.color}">${esc(p.name)}</td>${keys.map((k) => {
+      const s = state.seasons.find((x) => x.tag === p.tag && x.season === k);
+      return `<td>${s ? fmt(s.trophies) + (s.best_trophies > s.trophies ? `<small> max ${fmt(s.best_trophies)}</small>` : '') : '—'}</td>`;
+    }).join('')}</tr>`).join('')}</table>`;
+}
+
+// ─────────── caricamento ───────────
+function setLive(ok, text) {
+  $('live').classList.toggle('err', !ok);
+  $('live').querySelector('span').textContent = text;
+}
+
+function renderAll() {
+  document.querySelectorAll('#metrics button').forEach((b) => b.classList.toggle('on', b.dataset.m === state.metric));
+  document.querySelectorAll('#ranges button').forEach((b) => b.classList.toggle('on', Number(b.dataset.days) === state.days));
+  drawChart();
+  renderChips();
+  renderBoard();
+  renderRankedTable();
+  renderSeasons();
+}
+
+async function load() {
   try {
-    await loadPlayers();
-    const hist = await loadHistory(days);
-    renderCards(hist);
-    draw('c-ladder', hist, 'trophies', { band: true });
-    const from = days ? new Date(Date.now() - days * 864e5) : new Date(0);
-    const battles = await loadAll('cr_battles', (q) => q.eq('type', 'pathOfLegend').order('battle_time'));
-    marks = await loadAll('cr_ranked_marks', (q) => q.order('at'));
-    drawRanked(battles, hist, from);
-    renderRankedTable(battles, from);
-    renderSeasons(await loadAll('cr_seasons', (q) => q.order('season')));
-    draw('c-level', hist, 'exp_level');
-    draw('c-wins', hist, 'wins');
+    const from = state.days ? fromDate().toISOString() : '1970-01-01T00:00:00Z';
+    const [players, hist, battles, marks, seasons] = await Promise.all([
+      rest('cr_players', '&active=eq.true&order=added_at'),
+      rest('cr_snapshots', `&ts=gte.${encodeURIComponent(from)}&order=ts`),
+      rest('cr_battles', '&type=eq.pathOfLegend&order=battle_time', true),
+      rest('cr_ranked_marks', '&order=at', true),
+      rest('cr_seasons', '&order=season', true),
+    ]);
+    state.players = players.map((p, i) => ({ ...p, name: p.name || p.tag, color: COLORS[i % COLORS.length] }));
+    Object.assign(state, { hist, battles, marks, seasons });
+    renderAll();
+    const last = players.map((p) => p.last_checked).filter(Boolean).sort().at(-1);
+    setLive(true, `aggiornato ${ago(last)}`);
   } catch (e) {
-    document.getElementById('cards').innerHTML = `<p class="err">Errore nel caricare i dati: ${esc(e.message)}</p>`;
+    setLive(false, 'errore');
+    $('board').innerHTML = `<p class="err-row">Errore nel caricare i dati: ${esc(e.message)}</p>`;
   }
 }
 
-let days = 7;
-document.getElementById('ranges').addEventListener('click', (e) => {
-  const b = e.target.closest('button'); if (!b) return;
-  document.querySelectorAll('#ranges button').forEach((x) => x.classList.toggle('on', x === b));
-  days = Number(b.dataset.days); refresh(days);
+// ─────────── eventi ───────────
+$('metrics').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || b.dataset.m === state.metric) return;
+  state.metric = b.dataset.m; save(); renderAll();
 });
-refresh(days);
-setInterval(() => refresh(days), 5 * 60 * 1000);
+$('ranges').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.days = Number(b.dataset.days); save(); load();
+});
+$('all').addEventListener('click', () => { state.hidden = new Set(); save(); renderAll(); });
+$('none').addEventListener('click', () => { state.hidden = new Set(state.players.map((p) => p.tag)); save(); renderAll(); });
+bindToggles($('chips'));
+bindToggles($('board'));
+
+if (!METRICS[state.metric]) state.metric = 'ladder';
+load();
+setInterval(load, 5 * 60 * 1000);
