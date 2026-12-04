@@ -138,23 +138,34 @@ function renderSeasons(seasons) {
     }).join('')}</tr>`).join('')}</table>`;
 }
 
+// coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase)
+function ladder(d) {
+  const seas = Object.entries(d.progress || {})
+    .filter(([k, v]) => k.startsWith('seasonal-trophy-road-') && (v?.bestTrophies || 0) > 0)
+    .sort(([a], [b]) => b.localeCompare(a))[0];
+  const best = Math.max(d.bestTrophies || 0, ...Object.entries(d.progress || {})
+    .filter(([k]) => k.startsWith('seasonal-trophy-road-')).map(([, v]) => v?.bestTrophies || 0));
+  return { now: seas ? Math.max(d.trophies || 0, seas[1].trophies) : d.trophies, best: best || null };
+}
+
 function renderCards(hist) {
   const el = document.getElementById('cards');
   if (!players.length) { el.innerHTML = '<p class="muted">Nessun giocatore ancora.</p>'; return; }
   el.innerHTML = players.map((p) => {
     const d = p.last_data || {};
+    const lad = ladder(d);
     const pol = d.currentPathOfLegendSeasonResult || {};
     const mine = hist.filter((r) => r.tag === p.tag);
     const first = mine[0];
-    const delta = first && d.trophies != null ? d.trophies - first.trophies : null;
+    const delta = first && lad.now != null ? lad.now - first.trophies : null;
     const dl = delta == null ? '' : `<span class="delta ${delta >= 0 ? 'up' : 'down'}">${delta >= 0 ? '+' : ''}${fmt(delta)}</span>`;
     const wr = d.wins != null && d.losses != null && d.wins + d.losses ? Math.round(d.wins * 100 / (d.wins + d.losses)) + '%' : '—';
     return `<article class="card" style="--c:${p.color}">
       <p class="name">${esc(p.name || p.tag)}</p>
       <div class="meta">${esc(p.tag)} · ${esc(d.clan?.name || 'nessun clan')} · aggiornato ${ago(p.last_checked)}</div>
       <div class="stats">
-        <div class="stat"><b>${fmt(d.trophies)}</b><small>Trofei ${dl}</small></div>
-        <div class="stat"><b>${fmt(d.bestTrophies)}</b><small>Record</small></div>
+        <div class="stat"><b>${fmt(lad.now)}</b><small>Trofei ${dl}</small></div>
+        <div class="stat"><b>${fmt(lad.best)}</b><small>Record</small></div>
         <div class="stat"><b>${fmt(d.expLevel)}</b><small>Livello</small></div>
         <div class="stat"><b>${esc(league(pol.leagueNumber))}</b><small>Ranked</small></div>
         <div class="stat"><b>${pol.trophies ? fmt(pol.trophies) : esc(league(d.bestPathOfLegendSeasonResult?.leagueNumber))}</b><small>${pol.trophies ? 'Punti ranked' : 'Miglior lega'}</small></div>
