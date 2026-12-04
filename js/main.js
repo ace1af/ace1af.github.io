@@ -1,6 +1,7 @@
 import { SITE, FEATURED, src, fmt, loadTracks, fromRow } from './tracks.js';
 import { LiquidSphere } from './sphere.js';
 import * as backend from './backend.js';
+import { split, runIntro, initFx } from './fx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -41,7 +42,7 @@ let TRACKS = ALL.slice();                   // brani mostrati: tutti per l'admin
 let byId = {};
 
 /* ───────────── testi fissi dalla configurazione ───────────── */
-$('#email').textContent = SITE.email.toUpperCase();
+split($('#email'), SITE.email.toUpperCase());
 $('#email').href = `mailto:${SITE.email}`;
 $('#social-links').innerHTML = SITE.links.map((l) => `<a href="${l.href}" target="_blank" rel="noopener">${l.label}</a>`).join('');
 $('#contact-links').innerHTML = SITE.links.slice(0, 3).map((l, i) => `
@@ -123,12 +124,12 @@ function render() {
   $$('[data-stat="last"]').forEach((el) => (el.textContent = lastYear));
   $$('[data-stat="count"]').forEach((el) => (el.textContent = pad(TRACKS.length, 3)));
   const fill = (txt) => String(txt).replace(/\{brani\}/g, TRACKS.length).replace(/\{primo\}/g, firstYear).replace(/\{ultimo\}/g, lastYear);
-  $$('[data-site]').forEach((el) => { el.textContent = fill(SITE[el.dataset.site]); });
+  $$('[data-site]').forEach((el) => { const txt = fill(SITE[el.dataset.site]); if (el.hasAttribute('data-split')) split(el, txt); else el.textContent = txt; });
   $('#np-num').textContent = `TRK_${current < 0 ? '--' : pad(current + 1)}/${pad(TRACKS.length)}`;
 
   // griglia brani (schermata 2)
   $('#skills').innerHTML = TRACKS.slice(0, 10).map((t, i) => `
-    <button class="cell${isVisible(t.id) ? '' : ' is-hidden'}" data-play="${t.id}">
+    <button class="cell${isVisible(t.id) ? '' : ' is-hidden'}" data-play="${t.id}" style="--i:${i}">
       <span class="num c${i % 4}">${pad(i + 1)}</span>
       <span class="cell-title">${esc(t.title.toUpperCase())}</span>
       <span class="cell-meta">${t.year} · <span data-dur-of="${t.id}">${fmt(t.dur)}</span></span>
@@ -154,6 +155,7 @@ function render() {
     return auto && { slot, id: auto.id, html: auto.html, style: DEFAULT_STYLE[slot - 1] };
   }).filter(Boolean);
   $('#projects').innerHTML = cards.map(cardHTML).join('');
+  $$('#projects .card').forEach((c, k) => c.style.setProperty('--i', k));
   $$('#projects .media-box').forEach((box, k) => { if (k === 0) box.append(miniCanvas); else box.classList.add('static'); });
   ensureMini();
 
@@ -434,11 +436,11 @@ document.addEventListener('click', async (e) => {
   }
 });
 
-setupBackend();
+const backendReady = setupBackend();
 
 /* ───────────── sfere + visualizzatore ───────────── */
 try {
-  hero = new LiquidSphere($('#sphere'), { seed: 0, detail: 180 });
+  hero = new LiquidSphere($('#sphere'), { seed: 0, detail: 180, wait: true });
 } catch (err) {
   console.warn('WebGL non disponibile', err);
   document.body.classList.add('no-webgl');
@@ -505,3 +507,14 @@ const tick = () => {
 };
 tick(); setInterval(tick, 1000);
 $$('[data-year]').forEach((el) => (el.textContent = new Date().getFullYear()));
+
+/* ───────────── entrata e animazioni ───────────── */
+// si parte quando font e dati (ordine brani, card) sono pronti, ma mai oltre 2,5 secondi
+runIntro({
+  hero,
+  ready: Promise.race([
+    Promise.all([document.fonts?.ready, backendReady].map((p) => Promise.resolve(p).catch(() => {}))),
+    new Promise((r) => setTimeout(r, 2500)),
+  ]),
+});
+initFx();

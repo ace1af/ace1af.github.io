@@ -26,7 +26,7 @@ float snoise(vec3 v){
   return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
 }
 uniform float uTime; uniform float uBass; uniform float uMid; uniform float uHigh; uniform float uSeed; uniform float uBoom; uniform float uVib;
-uniform vec4 uRip[4]; uniform float uRipAmp[4]; uniform float uTwist; uniform vec4 uPtr;
+uniform vec4 uRip[4]; uniform float uRipAmp[4]; uniform float uTwist; uniform vec4 uPtr; uniform float uIntro;
 // ONDA D'URTO: parte da un punto della superficie e corre attorno alla sfera
 float ripple(vec3 p, vec4 r, float amp){
   if (amp <= 0.0) return 0.0;
@@ -63,6 +63,11 @@ float disp(vec3 p){
   // MAGNETE: il liquido si allunga verso il puntatore
   float pull = max(0.0, dot(p0, uPtr.xyz));
   n += pow(pull, 4.0) * uPtr.w * 0.38 + pow(pull, 16.0) * uPtr.w * 0.32;
+  // ENTRATA: schegge che esplodono fuori e collassano nella sfera
+  if (uIntro > 0.0) {
+    float sh = max(0.0, snoise(p0 * 2.6 + vec3(uSeed * 3.1, 1.7, -t * 0.3)));
+    n += uIntro * (pow(sh, 2.5) * 3.2 + snoise(p0 * 1.1 + vec3(t * 0.4)) * 0.45);
+  }
   return n;
 }
 vec3 dpos(vec3 p){ vec3 d=normalize(p); return d*(1.0+disp(d)); }
@@ -102,7 +107,7 @@ function buildEnv(renderer) {
 }
 
 export class LiquidSphere {
-  constructor(canvas, { seed = 0, detail = 160, scale = 1, dark = false } = {}) {
+  constructor(canvas, { seed = 0, detail = 160, scale = 1, dark = false, wait = false } = {}) {
     this.canvas = canvas;
     this.levels = { bass: 0, mid: 0, high: 0 };
     this.pointer = { x: 0, y: 0 };
@@ -124,7 +129,7 @@ export class LiquidSphere {
       uTime: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uHigh: { value: 0 }, uSeed: { value: seed }, uBoom: { value: 0 }, uVib: { value: 0 },
       uRip: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 1, 9)) }, uRipAmp: { value: [0, 0, 0, 0] },
       uTwist: { value: 0 }, uPtr: { value: new THREE.Vector4(0, 0, 1, 0) },
-      uChroma: { value: 0 }, uGlow: { value: 0 },
+      uChroma: { value: 0 }, uGlow: { value: 0 }, uIntro: { value: 0 },
     };
     this.rip = 0;           // prossimo posto libero per un'onda
     this.spin = 0;          // spinta di rotazione data dai colpi
@@ -175,8 +180,12 @@ export class LiquidSphere {
     scene.add(this.mesh);
 
     this.boom = 0; this.size = 0.9; this.vel = 0; this.baseZ = 7.6;
+    this.waiting = wait;    // true = resta invisibile finché non parte intro()
+    this.introT = -1;
     this.clock = new THREE.Clock();
     this.resize();
+    if (wait) this.mesh.scale.setScalar(0.0001);
+    renderer.compile(scene, this.camera);
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.visible = true;
     new IntersectionObserver(([e]) => { this.visible = e.isIntersecting; }).observe(canvas);
@@ -206,9 +215,31 @@ export class LiquidSphere {
     this.uniforms.uRipAmp.value[k] = Math.min(1.25, strength);
   }
 
+  // ENTRATA: la sfera nasce da schegge cromate e si ricompatta come una goccia
+  intro() {
+    this.waiting = false;
+    if (this.calm) { this.size = 0.84; return; }
+    this.introT = 0;
+    this.size = 0.05;
+    this.vel = 0;
+    this.spin = 3.2;
+    this.uniforms.uIntro.value = 1;
+    this.uniforms.uChroma.value = 0.9;
+  }
+
   render() {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     if (!this.visible) return;
+    if (this.waiting) { this.mesh.scale.setScalar(0.0001); this.renderer.render(this.scene, this.camera); return; }
+    if (this.introT >= 0) {
+      this.introT += dt;
+      const k = Math.min(1, this.introT / 1.5);
+      this.uniforms.uIntro.value = Math.pow(1 - k, 3);
+      // la goccia cresce con una molla morbida (supera la misura e torna)
+      if (this.introT < 0.05) this.vel = 2.4;
+      if (this.introT > 0.95 && !this.introShock) { this.introShock = true; this.shock(1.1); this.boom = Math.max(this.boom, 0.55); }
+      if (k >= 1) { this.introT = -1; this.uniforms.uIntro.value = 0; }
+    }
     const { bass, mid, high } = this.levels;
     const u = this.uniforms;
     const calm = this.calm ? 0.35 : 1;
@@ -223,7 +254,7 @@ export class LiquidSphere {
     let kick = (this.levels.kick || 0) * calm;
     this.sinceKick += dt;
     // da ferma ogni tanto "respira" con un battito leggero, così non è mai immobile
-    if (!kick && this.sinceKick > 3.4 && bass + mid + high < 0.05 && !this.calm) kick = 0.32 + Math.random() * 0.12;
+    if (!kick && this.introT < 0 && this.sinceKick > 3.4 && bass + mid + high < 0.05 && !this.calm) kick = 0.32 + Math.random() * 0.12;
     if (kick > 0) {
       this.sinceKick = 0;
       this.boom = Math.max(this.boom, kick);

@@ -18,6 +18,12 @@
       try { t = localStorage.getItem('theme'); } catch (e) {}
       if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       document.documentElement.dataset.theme = t;
+      // animazioni: solo se il sistema non chiede movimento ridotto
+      var h = document.documentElement;
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) h.classList.add('fx');
+      try { if (sessionStorage.getItem('intro')) h.classList.add('seen'); } catch (e) {}
+      // sicurezza: se qualcosa va storto la pagina compare comunque
+      setTimeout(function () { h.classList.add('ready'); }, 6000);
     })();
   </script>
   <script type="importmap">
@@ -25,6 +31,14 @@
   </script>
 </head>
 <body>
+
+<!-- entrata: contatore cromato, poi la schermata si chiude in una linea -->
+<div class="intro" id="intro" aria-hidden="true">
+  <div class="intro-top micro"><span>@ACE1AF</span><span>ARCHIVIO_SONORO</span><span>✱</span></div>
+  <div class="intro-count" id="intro-n">000</div>
+  <div class="intro-line"><i id="intro-bar"></i></div>
+  <div class="intro-bot micro"><span id="intro-status">CARICAMENTO_AUDIO</span><span>BEATS &amp; SONGS</span></div>
+</div>
 
 <!-- ═════════════════ 01 · HOME ═════════════════ -->
 <section class="screen home" id="home">
@@ -36,8 +50,8 @@
     </header>
 
     <h1 class="hero">
-      <span class="hero-top" data-site="heroTop">BEATS</span>
-      <span class="hero-bottom" data-site="heroBottom">&amp;SONGS</span>
+      <span class="hero-top" data-site="heroTop" data-split>BEATS</span>
+      <span class="hero-bottom" data-site="heroBottom" data-split>&amp;SONGS</span>
     </h1>
     <canvas id="sphere" aria-label="Sfera liquida che reagisce alla musica"></canvas>
 
@@ -63,6 +77,12 @@
   </div>
 </section>
 
+<!-- fascia: scritte giganti che scorrono -->
+<div class="band" aria-hidden="true">
+  <div class="band-row" data-dir="1"><span>BEATS ✱ SONGS ✱ BEATS ✱ SONGS ✱ BEATS ✱ SONGS ✱ BEATS ✱ SONGS ✱</span></div>
+  <div class="band-row chrome" data-dir="-1"><span>ACE1AF ✱ ARCHIVIO ✱ ACE1AF ✱ ARCHIVIO ✱ ACE1AF ✱ ARCHIVIO ✱ ACE1AF ✱</span></div>
+</div>
+
 <!-- ═════════════════ 02 · TRACCE & IN EVIDENZA ═════════════════ -->
 <section class="screen work" id="work">
   <div class="frame sheet">
@@ -70,14 +90,14 @@
       <div>ARCHIVIO.V2</div><div class="center">SYSTEM_STATUS: OPTIMAL</div><div class="right"><span data-stat="total">0 MIN</span> DI MUSICA</div>
     </header>
     <div class="row skills-row">
-      <div class="side-label"><span>TRACCE</span></div>
-      <div class="skills" id="skills"></div>
+      <div class="side-label" data-reveal><span>TRACCE</span></div>
+      <div class="skills" id="skills" data-stagger></div>
     </div>
     <div class="row projects-row">
-      <div class="side-label"><span>IN EVIDENZA</span></div>
-      <div class="projects" id="projects"></div>
+      <div class="side-label" data-reveal><span>IN EVIDENZA</span></div>
+      <div class="projects" id="projects" data-stagger></div>
     </div>
-    <footer class="work-foot">
+    <footer class="work-foot" data-reveal>
       <div>
         <span class="star dark">✱</span>
         <p class="micro">LA MODA È UN'ARTE CHE TI PERMETTE DI INDOSSARE LA TUA PERSONALITÀ. <span class="o">LA MUSICA È UN'ARTE</span> CHE TI PERMETTE DI COSTRUIRE IL TUO MONDO.</p>
@@ -87,6 +107,11 @@
     </footer>
   </div>
 </section>
+
+<div class="band" aria-hidden="true">
+  <div class="band-row chrome" data-dir="1"><span>PREMI PLAY ✱ ALZA IL VOLUME ✱ PREMI PLAY ✱ ALZA IL VOLUME ✱ PREMI PLAY ✱</span></div>
+  <div class="band-row" data-dir="-1"><span>VOTA ✱ ASCOLTA ✱ SCARICA ✱ VOTA ✱ ASCOLTA ✱ SCARICA ✱ VOTA ✱ ASCOLTA ✱</span></div>
+</div>
 
 <!-- ═════════════════ 03 · PLAYER & CONTATTI ═════════════════ -->
 <section class="screen contact" id="player">
@@ -105,7 +130,7 @@
       </aside>
 
       <div class="player-col">
-        <div class="player">
+        <div class="player" data-reveal>
           <div class="np-tag micro"><i class="dot red"></i> NOW PLAYING: <span data-now>SCEGLI UN BRANO</span></div>
           <div class="ghost" aria-hidden="true">SOUND</div>
           <div class="bars" id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -122,13 +147,13 @@
       </div>
 
       <div class="info-col">
-        <div class="bio">
+        <div class="bio" data-reveal>
           <span class="micro label">— BIO</span>
           <p class="lead" data-site="bio"></p>
           <p class="small" data-site="bioSmall"></p>
           <a class="btn-black" id="download" href="#">SCARICA BRANO ↓</a>
         </div>
-        <div class="connect">
+        <div class="connect" data-reveal>
           <span class="micro label">— CONTATTI</span>
           <a class="mail" id="email" href="#">CIAO@</a>
           <div class="contact-grid micro" id="contact-links"></div>
@@ -136,7 +161,7 @@
       </div>
     </div>
 
-    <footer class="contact-foot">
+    <footer class="contact-foot" data-reveal>
       <span class="digits" id="big-time">00:00/00:00</span>
       <div class="micro"><span class="muted">LIVELLO</span><span class="level"><i id="level"></i></span></div>
       <div class="micro"><span class="muted">VERSIONE</span><b>1.0 STABLE</b></div>
