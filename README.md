@@ -105,7 +105,7 @@ dal pannello): `data/tracks.json` resta solo come riserva se Supabase non rispon
 ## Clash Tracker (`/clash`)
 
 Pagina con l'andamento dei trofei Clash Royale (ladder e ranked), su `ace1af.github.io/clash`.
-Usa lo stesso progetto Supabase del sito. Per attivarla una volta:
+Usa un progetto Supabase a parte, "cela clash tracker" (indirizzo e chiave in `clash/clash.js`). Per attivarla una volta, in quel progetto:
 
 1. Supabase → Database → Extensions: attiva `pg_cron` e `pg_net`.
 2. SQL Editor: `select vault.create_secret('CHIAVE_API_CLASH', 'cr_api_key');` (la chiave non va mai nel repository).
