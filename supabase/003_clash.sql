@@ -64,6 +64,8 @@ drop policy if exists "tutti leggono i giocatori" on public.cr_players;
 drop policy if exists "tutti leggono lo storico"  on public.cr_snapshots;
 create policy "tutti leggono i giocatori" on public.cr_players   for select using (true);
 create policy "tutti leggono lo storico"  on public.cr_snapshots for select using (true);
+-- nei progetti nuovi le tabelle create da SQL non sono leggibili dal sito senza questo grant
+grant select on public.cr_players, public.cr_snapshots to anon, authenticated;
 -- nessuna policy di scrittura: scrivono solo le funzioni qui sotto (e tu dal SQL Editor).
 
 -- salva un profilo letto dall'API, solo se è cambiato rispetto all'ultimo dato
