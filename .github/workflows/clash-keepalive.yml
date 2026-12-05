@@ -1,0 +1,16 @@
+# Tiene sveglio il progetto Supabase "cela clash tracker": i progetti gratuiti vanno in pausa
+# dopo una settimana con poche richieste. Una lettura al giorno (sola lettura, chiave pubblica).
+name: Clash tracker keepalive
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fsS "https://upylfcisqsjypxlwowrt.supabase.co/rest/v1/cr_players?select=tag&limit=1" \
+            -H "apikey: sb_publishable_8j3gd2Lt6fGClPSGufuIVg_4g2Y0a03" \
+            -H "Authorization: Bearer sb_publishable_8j3gd2Lt6fGClPSGufuIVg_4g2Y0a03"
