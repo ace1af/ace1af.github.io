@@ -16,7 +16,7 @@ const METRICS = {
 
 const state = {
   metric: localStorage.getItem('clash-metric') || 'ladder',
-  days: Number(localStorage.getItem('clash-days') ?? 7),
+  hours: Number(localStorage.getItem('clash-hours') ?? 168),
   hidden: new Set(JSON.parse(localStorage.getItem('clash-hidden') || '[]')),
   players: [], hist: [], battles: [], marks: [], seasons: [],
 };
@@ -32,10 +32,10 @@ const ago = (t) => {
   const m = Math.round((Date.now() - new Date(t)) / 60000);
   return m < 1 ? 'adesso' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.round(m / 60)} h fa` : `${Math.round(m / 1440)} g fa`;
 };
-const fromDate = () => state.days ? new Date(Date.now() - state.days * 864e5) : new Date(0);
+const fromDate = () => state.hours ? new Date(Date.now() - state.hours * 36e5) : new Date(0);
 const save = () => {
   localStorage.setItem('clash-metric', state.metric);
-  localStorage.setItem('clash-days', state.days);
+  localStorage.setItem('clash-hours', state.hours);
   localStorage.setItem('clash-hidden', JSON.stringify([...state.hidden]));
 };
 
@@ -123,8 +123,13 @@ function series(p) {
     if (before) pts.unshift({ ...before, x: from.toISOString(), edge: true });
     return { main: extend(pts) };
   }
-  const rows = mine.filter((r) => r[field] != null);
-  const main = extend(rows.map((r) => ({ x: r.ts, y: r[field] })));
+  const all = mine.filter((r) => r[field] != null);
+  // l'ultimo dato prima del periodo fa da punto di partenza (i dati si salvano solo quando cambiano)
+  const before = all.filter((r) => new Date(r.ts) < from).at(-1);
+  const rows = all.filter((r) => new Date(r.ts) >= from);
+  const pts = rows.map((r) => ({ x: r.ts, y: r[field] }));
+  if (before) pts.unshift({ x: from.toISOString(), y: before[field], edge: true });
+  const main = extend(pts);
   if (state.metric !== 'ladder' || !rows.some((r) => r.trophies_min !== r.trophies_max)) return { main };
   return {
     main,
@@ -224,7 +229,7 @@ function drawChart() {
           time: { tooltipFormat: 'dd/MM HH:mm', displayFormats: { minute: 'HH:mm', hour: 'HH:mm', day: 'dd/MM', week: 'dd/MM', month: 'MM/yy', quarter: 'MM/yy', year: 'yyyy' } },
           grid: { color: 'rgba(255,255,255,.04)' }, border: { display: false },
           ticks: { color: '#5a5f6d', maxRotation: 0, autoSkipPadding: 18, font: { family: 'Space Mono', size: 10 } },
-          min: state.days ? fromDate() : undefined, max: new Date(),
+          min: state.hours ? fromDate() : undefined, max: new Date(),
         },
         y: {
           grace: '6%', position: 'left', grid: { color: 'rgba(255,255,255,.05)' }, border: { display: false },
@@ -313,7 +318,8 @@ function renderBoard() {
   const rows = state.players.map((p) => {
     const d = p.last_data || {};
     const lad = ladder(d);
-    const first = state.hist.find((r) => r.tag === p.tag && new Date(r.ts) >= from);
+    const mine = state.hist.filter((r) => r.tag === p.tag);
+    const first = mine.filter((r) => new Date(r.ts) < from).at(-1) || mine.find((r) => new Date(r.ts) >= from);
     const delta = first && lad.now != null ? lad.now - first.trophies : null;
     const r = rankedSeries(p.tag).at(-1);
     const lg = r?.lg || d.currentPathOfLegendSeasonResult?.leagueNumber;
@@ -370,7 +376,7 @@ function setLive(ok, text) {
 
 function renderAll() {
   document.querySelectorAll('#metrics button').forEach((b) => b.classList.toggle('on', b.dataset.m === state.metric));
-  document.querySelectorAll('#ranges button').forEach((b) => b.classList.toggle('on', Number(b.dataset.days) === state.days));
+  document.querySelectorAll('#ranges button').forEach((b) => b.classList.toggle('on', Number(b.dataset.hours) === state.hours));
   drawChart();
   renderChips();
   renderBoard();
@@ -380,7 +386,8 @@ function renderAll() {
 
 async function load() {
   try {
-    const from = state.days ? fromDate().toISOString() : '1970-01-01T00:00:00Z';
+    // 30 giorni in più prima del periodo, per sapere il valore di partenza
+    const from = state.hours ? new Date(fromDate() - 30 * 864e5).toISOString() : '1970-01-01T00:00:00Z';
     const [players, hist, battles, marks, seasons] = await Promise.all([
       rest('cr_players', '&active=eq.true&order=added_at'),
       rest('cr_snapshots', `&ts=gte.${encodeURIComponent(from)}&order=ts`),
@@ -406,7 +413,7 @@ $('metrics').addEventListener('click', (e) => {
 });
 $('ranges').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  state.days = Number(b.dataset.days); save(); load();
+  state.hours = Number(b.dataset.hours); save(); load();
 });
 $('all').addEventListener('click', () => { state.hidden = new Set(); save(); renderAll(); });
 $('none').addEventListener('click', () => { state.hidden = new Set(state.players.map((p) => p.tag)); save(); renderAll(); });
