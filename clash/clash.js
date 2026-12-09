@@ -65,27 +65,38 @@ function ladder(d = {}) {
   return { now: cur ? Math.max(d.trophies || 0, cur[1].trophies) : d.trophies, best: best || null };
 }
 
-// Ranked: l'API dà solo vittoria/sconfitta e lega. Scalini ricostruiti: +1 vittoria, −1 sconfitta (mai sotto 0),
+// Ranked: l'API dà solo vittoria/sconfitta e lega. Scalini ricostruiti: +1 vittoria, −1 sconfitta,
 // da 0 a ogni cambio di lega; i punti fermi (calibrazione / inizio stagione) fissano lega e scalino.
+// Gradini d'oro: nelle leghe 1-4 ogni N vittorie nella lega lo scalino raggiunto diventa d'oro
+// e perdendo non si scende più sotto. Il conto delle vittorie è sicuro solo partendo dall'inizio
+// della lega (cambio lega o inizio stagione); dopo una calibrazione a mano non si sa, finché non si cambia lega.
+const GOLD_EVERY = { 1: 5, 2: 6, 3: 7, 4: 8 };   // lega 1 confermata in gioco; 2-4 = +1 a lega (da confermare)
 function rankedSeries(tag) {
   const ev = [
     ...state.battles.filter((b) => b.tag === tag && b.league).map((b) => ({ t: b.battle_time, b })),
     ...state.marks.filter((m) => !m.tag || m.tag === tag).map((m) => ({ t: m.at, m })),
   ].sort((a, b) => new Date(a.t) - new Date(b.t));
   const out = [];
-  let lg = null, steps = 0, w = 0, l = 0, exact = false;
+  let lg = null, steps = 0, w = 0, l = 0, exact = false, gold = 0, known = false;
   for (const e of ev) {
     if (e.m) {
       if (new Date(e.t) > new Date()) continue;   // punto fermo nel futuro (es. prossima stagione)
       if (e.m.league) lg = e.m.league;
-      steps = e.m.steps; w = 0; l = 0; exact = true;
-      if (lg) out.push({ x: e.t, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, mark: e.m.kind });
+      steps = e.m.steps; w = 0; l = 0; exact = true; gold = 0;
+      known = e.m.kind !== 'manuale';             // inizio stagione: tutti ripartono da zero vittorie
+      if (lg) out.push({ x: e.t, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, gold: known ? gold : null, mark: e.m.kind });
       continue;
     }
-    const b = e.b;
-    if (b.league !== lg) { if (lg !== null) exact = true; lg = b.league; steps = 0; w = 0; l = 0; }
-    if (b.result === 'win') { steps++; w++; } else if (b.result === 'loss') { steps = Math.max(0, steps - 1); l++; }
-    out.push({ x: b.battle_time, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, res: b.result, opp: b.opponent });
+    const b = e.b, every = GOLD_EVERY[b.league];
+    if (b.league !== lg) { if (lg !== null) { exact = true; known = true; } lg = b.league; steps = 0; w = 0; l = 0; gold = 0; }
+    if (b.result === 'win') {
+      steps++; w++;
+      if (known && every && w % every === 0) gold = steps;
+    } else if (b.result === 'loss') {
+      if (!known && every && steps > 0) exact = false;   // potrebbe essere su un gradino d'oro che non vediamo
+      steps = Math.max(gold, steps - 1); l++;
+    }
+    out.push({ x: b.battle_time, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, gold: known && every ? gold : null, res: b.result, opp: b.opponent });
   }
   return out;
 }
@@ -184,7 +195,7 @@ const crosshair = {
 function tooltipLabel(it) {
   const r = it.raw;
   if (state.metric !== 'ranked') return ` ${it.dataset.label}: ${fmt(r.y)}`;
-  const step = r.steps == null ? '' : ` · scalino ${r.steps}${r.exact ? '' : ' (stima)'} · ${r.w}V ${r.l}S`;
+  const step = r.steps == null ? '' : ` · scalino ${r.steps}${r.exact ? '' : ' (stima)'}${r.gold ? ' · oro ' + r.gold : ''} · ${r.w}V ${r.l}S`;
   const what = r.mark ? ` · ${r.mark === 'manuale' ? 'calibrato' : 'inizio stagione'}`
     : r.res && !r.now && !r.edge ? ` · ${r.res === 'win' ? 'vinta' : r.res === 'loss' ? 'persa' : 'pari'}${r.opp ? ' vs ' + r.opp : ''}` : '';
   return ` ${it.dataset.label}: ${league(r.lg)}${step}${what}`;
