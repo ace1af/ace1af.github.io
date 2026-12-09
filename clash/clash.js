@@ -82,11 +82,12 @@ async function rest(table, params = '', optional = false) {
 }
 
 // stagione ladder in corso secondo il calendario dei reset (cr_season_resets), es. '202612'
-const seasonKey = () => state.resets.filter((r) => new Date(r.at) <= new Date()).at(-1)?.season_key || null;
+const seasonKey = () => (state.resets || []).filter((r) => new Date(r.at) <= new Date()).at(-1)?.season_key || null;
 
 // coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase).
 // Dopo un reset vale la stagione nuova anche se il giocatore non ci ha ancora giocato (= 14.000).
-function ladder(d = {}) {
+function ladder(d) {
+  d = d || {};
   const key = seasonKey(), curKey = key && `seasonal-trophy-road-${key}`;
   const roads = Object.entries(d.progress || {}).filter(([k]) => k.startsWith('seasonal-trophy-road-'));
   const cur = roads.filter(([k, v]) => (!curKey || k >= curKey)
@@ -103,9 +104,13 @@ function ladder(d = {}) {
 // della lega (cambio lega o inizio stagione); dopo una calibrazione a mano non si sa, finché non si cambia lega.
 const GOLD_EVERY = { 1: 5, 2: 6, 3: 7, 4: 8 };   // lega 1 confermata in gioco; 2-4 = +1 a lega (da confermare)
 function rankedSeries(tag) {
+  const mine = state.battles.filter((b) => b.tag === tag && b.league);
+  // i reset di stagione valgono solo per chi la ranked ce l'ha (partite, calibrazione o lega nel profilo)
+  const plays = mine.length || state.marks.some((m) => m.tag === tag)
+    || state.byTag.get(tag)?.last_data?.currentPathOfLegendSeasonResult?.leagueNumber;
   const ev = [
-    ...state.battles.filter((b) => b.tag === tag && b.league).map((b) => ({ t: b.battle_time, b })),
-    ...state.marks.filter((m) => !m.tag || m.tag === tag).map((m) => ({ t: m.at, m })),
+    ...mine.map((b) => ({ t: b.battle_time, b })),
+    ...state.marks.filter((m) => m.tag === tag || (!m.tag && plays)).map((m) => ({ t: m.at, m })),
   ].sort((a, b) => new Date(a.t) - new Date(b.t));
   const out = [];
   let lg = null, steps = 0, w = 0, l = 0, exact = false, gold = 0, known = false;
@@ -258,7 +263,7 @@ function draw() {
   const W = plot.clientWidth, H = plot.clientHeight;
   if (!W || !H) return;
   const mobile = W < 520;
-  const sel = state.sel.filter((t) => state.S.has(t));
+  const sel = (state.sel || []).filter((t) => state.S.has(t));
   const focus = sel.length ? sel : [...state.S.keys()];
   const integer = state.metric === 'level' || state.metric === 'wins';
 
@@ -356,7 +361,7 @@ function endText(tag) {
 
 // ─────────── lettura in alto (valori, e quelli sotto il dito) ───────────
 function readout(t = null) {
-  const sel = state.sel.filter((x) => state.byTag.has(x));
+  const sel = (state.sel || []).filter((x) => state.byTag.has(x));
   const when = t == null ? `<b>${esc(RANGE_NAME[state.hours] ?? '')}</b>` : `<b>${esc(dateFmt.format(new Date(t)))}</b>`;
   if (!sel.length) {
     const peek = peekTag && state.byTag.get(peekTag);
@@ -424,7 +429,7 @@ function hover(x, y) {
   if (!g) return;
   x = Math.min(Math.max(x, geo.L), geo.R);
   const t = geo.invX(x);
-  const sel = state.sel.filter((tag) => state.S.has(tag));
+  const sel = (state.sel || []).filter((tag) => state.S.has(tag));
   let html = `<line class="cross" x1="${x}" x2="${x}" y1="${geo.T}" y2="${geo.B}"/>`;
   if (!sel.length) {
     const tag = nearestTag(x, y);
@@ -572,8 +577,10 @@ function renderAll() {
   document.querySelectorAll('#ranges button').forEach((b) => b.classList.toggle('on', Number(b.dataset.hours) === state.hours));
   document.querySelectorAll('#mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.mode));
   $('mode').hidden = state.metric !== 'ladder';
-  computeSeries();
-  draw(); readout(); renderList(); renderSeasons();
+  // ogni parte si disegna da sola: se una sbaglia, le altre restano su e l'errore si vede
+  for (const [name, fn] of [['dati', computeSeries], ['grafico', draw], ['lettura', () => readout()], ['lista', renderList], ['stagioni', renderSeasons]]) {
+    try { fn(); } catch (e) { console.error(name, e); setLive(false, `errore ${name}: ${e.message}`); }
+  }
 }
 
 async function load() {
