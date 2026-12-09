@@ -114,5 +114,6 @@ Usa un progetto Supabase a parte, "cela clash tracker" (indirizzo e chiave in `c
 4. Poi incolla anche `supabase/004_clash_battaglie.sql` → Run (coppe sopra 14.000, stagioni, partite ranked).
 5. E `supabase/005_clash_scalini.sql` → Run. Calibrare gli scalini: `select public.cr_set_step('#TAG', lega, scalino);` — inizio stagione: `select public.cr_set_season_start('AAAA-MM-GG HH:MM+00');`
 6. E `supabase/006_clash_pulizia.sql` → Run (pulizia automatica, così il database non si riempie).
+7. E `supabase/007_clash_reset_stagione.sql` → Run (reset di stagione istantaneo: sopra 14.000 → 14.000, ranked → lega 1 scalino 1, il primo lunedì del mese alle 09:00 UTC; corregge anche il 7 dicembre 2026).
 
 Aggiungere un amico: `select public.cr_add_player('#TAG');` nel SQL Editor.

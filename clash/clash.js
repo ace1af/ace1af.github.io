@@ -29,7 +29,7 @@ const state = {
   mode: store.get('clash-mode', 'delta'),
   sel: store.get('clash-sel', null),          // tag evidenziati, in ordine di scelta
   slot: store.get('clash-slot', {}),          // tag → indice del colore
-  players: [], byTag: new Map(), histBy: new Map(), battles: [], marks: [], seasons: [],
+  players: [], byTag: new Map(), histBy: new Map(), battles: [], marks: [], seasons: [], resets: [],
   ranked: new Map(), S: new Map(), x0: 0, x1: 0,
 };
 if (!METRICS[state.metric]) state.metric = 'ladder';
@@ -81,11 +81,18 @@ async function rest(table, params = '', optional = false) {
   }
 }
 
-// coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase)
+// stagione ladder in corso secondo il calendario dei reset (cr_season_resets), es. '202612'
+const seasonKey = () => (state.resets || []).filter((r) => new Date(r.at) <= new Date()).at(-1)?.season_key || null;
+
+// coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase).
+// Dopo un reset vale la stagione nuova anche se il giocatore non ci ha ancora giocato (= 14.000).
 function ladder(d) {
   d = d || {};
+  const key = seasonKey(), curKey = key && `seasonal-trophy-road-${key}`;
   const roads = Object.entries(d.progress || {}).filter(([k]) => k.startsWith('seasonal-trophy-road-'));
-  const cur = roads.filter(([, v]) => (v?.bestTrophies || 0) > 0).sort(([a], [b]) => b.localeCompare(a))[0];
+  const cur = roads.filter(([k, v]) => (!curKey || k >= curKey)
+    && ((v?.bestTrophies || 0) > 0 || (k === curKey && (d.trophies || 0) >= 14000)))
+    .sort(([a], [b]) => b.localeCompare(a))[0];
   const best = Math.max(d.bestTrophies || 0, ...roads.map(([, v]) => v?.bestTrophies || 0));
   return { now: cur ? Math.max(d.trophies || 0, cur[1].trophies) : d.trophies, best: best || null };
 }
@@ -97,9 +104,13 @@ function ladder(d) {
 // della lega (cambio lega o inizio stagione); dopo una calibrazione a mano non si sa, finché non si cambia lega.
 const GOLD_EVERY = { 1: 5, 2: 6, 3: 7, 4: 8 };   // lega 1 confermata in gioco; 2-4 = +1 a lega (da confermare)
 function rankedSeries(tag) {
+  const mine = state.battles.filter((b) => b.tag === tag && b.league);
+  // i reset di stagione valgono solo per chi la ranked ce l'ha (partite, calibrazione o lega nel profilo)
+  const plays = mine.length || state.marks.some((m) => m.tag === tag)
+    || state.byTag.get(tag)?.last_data?.currentPathOfLegendSeasonResult?.leagueNumber;
   const ev = [
-    ...state.battles.filter((b) => b.tag === tag && b.league).map((b) => ({ t: b.battle_time, b })),
-    ...state.marks.filter((m) => !m.tag || m.tag === tag).map((m) => ({ t: m.at, m })),
+    ...mine.map((b) => ({ t: b.battle_time, b })),
+    ...state.marks.filter((m) => m.tag === tag || (!m.tag && plays)).map((m) => ({ t: m.at, m })),
   ].sort((a, b) => new Date(a.t) - new Date(b.t));
   const out = [];
   let lg = null, steps = 0, w = 0, l = 0, exact = false, gold = 0, known = false;
@@ -107,7 +118,8 @@ function rankedSeries(tag) {
     if (e.m) {
       if (new Date(e.t) > new Date()) continue;   // punto fermo nel futuro (es. prossima stagione)
       if (e.m.league) lg = e.m.league;
-      steps = e.m.steps; w = 0; l = 0; exact = true; gold = 0;
+      steps = e.m.steps; w = 0; l = 0; exact = true;
+      gold = e.m.kind === 'stagione' ? steps : 0;   // a inizio stagione lo scalino di partenza è il pavimento
       known = e.m.kind !== 'manuale';             // inizio stagione: tutti ripartono da zero vittorie
       if (lg) out.push({ x: e.t, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, gold: known ? gold : null, mark: e.m.kind });
       continue;
@@ -576,18 +588,19 @@ async function load() {
   try {
     // 30 giorni in più prima del periodo, per sapere il valore di partenza
     const from = state.hours ? new Date(fromMs() - 30 * 864e5).toISOString() : '1970-01-01T00:00:00Z';
-    const [players, hist, battles, marks, seasons] = await Promise.all([
+    const [players, hist, battles, marks, seasons, resets] = await Promise.all([
       rest('cr_players', '&active=eq.true&order=added_at'),
       rest('cr_snapshots', `&ts=gte.${encodeURIComponent(from)}&order=ts`),
       rest('cr_battles', '&type=eq.pathOfLegend&order=battle_time', true),
       rest('cr_ranked_marks', '&order=at', true),
       rest('cr_seasons', '&order=season', true),
+      rest('cr_season_resets', '&order=at', true),
     ]);
     state.players = players.map((p) => ({ ...p, name: p.name || p.tag }));
     state.byTag = new Map(state.players.map((p) => [p.tag, p]));
     state.histBy = new Map();
     for (const r of hist) { if (!state.histBy.has(r.tag)) state.histBy.set(r.tag, []); state.histBy.get(r.tag).push(r); }
-    Object.assign(state, { battles, marks, seasons });
+    Object.assign(state, { battles, marks, seasons, resets });
     state.ranked = new Map(state.players.map((p) => [p.tag, rankedSeries(p.tag)]));
     if (!Array.isArray(state.sel)) state.sel = state.byTag.has(ME) ? [ME] : state.players.slice(0, 1).map((p) => p.tag);
     state.sel = state.sel.filter((t) => state.byTag.has(t)).slice(-MAX_SEL);
