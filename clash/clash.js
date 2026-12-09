@@ -362,7 +362,7 @@ function readout(t = null) {
   $('readout').innerHTML = `<div class="ro-time">${esc(METRICS[state.metric].label)} · ${when}</div><div class="ro-items">${sel.map((tag) => {
     const p = state.byTag.get(tag), [big, small, c] = roValues(p, t);
     return `<button class="ro${many}" data-tag="${esc(tag)}" style="--c:${colorOf(p.tag)}" aria-label="Togli ${esc(p.name)}">
-      <span class="who"><i></i>${esc(p.name)}<s>×</s></span><span class="big ${c}">${esc(big)}</span><span class="small">${small}</span></button>`;
+      <span class="who"><i></i><b>${esc(p.name)}</b><s>×</s></span><span class="big ${c}">${esc(big)}</span><span class="small">${small}</span></button>`;
   }).join('')}</div>`;
 }
 
