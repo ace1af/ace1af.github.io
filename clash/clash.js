@@ -1,43 +1,67 @@
-// Tracker Clash Royale: legge da Supabase (sola lettura, API REST) e disegna un grafico principale interattivo.
+// Tracker Clash Royale: legge da Supabase (sola lettura, API REST) e disegna il grafico in SVG, senza librerie.
+// Idea del grafico: "fuoco e contesto". Tutti i giocatori sono linee grigie sottili; quelli che tocchi
+// (fino a 4) diventano colorati, con nome e valore. La scala si adatta ai giocatori evidenziati.
 // Progetto Supabase "cela clash tracker" (separato dal sito di musica). La publishable key permette solo di leggere.
 const SUPABASE = {
   url: 'https://upylfcisqsjypxlwowrt.supabase.co',
   anonKey: 'sb_publishable_8j3gd2Lt6fGClPSGufuIVg_4g2Y0a03',
 };
-
-const COLORS = ['#ff6a2b', '#4d7cff', '#22c58b', '#c06bff', '#ffc83d', '#ff3d7f', '#22c3e6', '#a3e635',
-  '#ff9e6b', '#8fa2ff', '#f472b6', '#2dd4bf', '#fbbf24', '#e879f9', '#94a3b8', '#fb7185'];
+const ME = '#9YPPJ8Y';   // Cela: evidenziato la prima volta
+// tre colori che restano distinguibili tra loro anche per chi non vede bene i colori (verificati per lo sfondo scuro).
+// Il colore va al giocatore quando lo evidenzi e resta suo finché non lo togli.
+const SLOTS = ['#e76624', '#338ced', '#00a888'];
+const MAX_SEL = SLOTS.length;
 const METRICS = {
-  ladder: { label: 'Trofei ladder' },
+  ladder: { label: 'Coppe ladder', field: 'trophies' },
   ranked: { label: 'Ranked' },
-  level:  { label: 'Livello' },
-  wins:   { label: 'Vittorie totali' },
+  wins:   { label: 'Vittorie', field: 'wins' },
+  level:  { label: 'Livello', field: 'exp_level' },
 };
+const RANGE_NAME = { 2: 'ultime 2 ore', 24: 'ultime 24 ore', 168: 'ultimi 7 giorni', 720: 'ultimi 30 giorni', 8760: "ultimo anno", 0: 'da sempre' };
 
-const state = {
-  metric: localStorage.getItem('clash-metric') || 'ladder',
-  hours: Number(localStorage.getItem('clash-hours') ?? 168),
-  hidden: new Set(JSON.parse(localStorage.getItem('clash-hidden') || '[]')),
-  players: [], hist: [], battles: [], marks: [], seasons: [],
+const store = {
+  get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* privata */ } },
 };
-let chart = null;
+const state = {
+  metric: store.get('clash-metric2', 'ladder'),
+  hours: store.get('clash-hours2', 168),
+  mode: store.get('clash-mode', 'delta'),
+  sel: store.get('clash-sel', null),          // tag evidenziati, in ordine di scelta
+  slot: store.get('clash-slot', {}),          // tag → indice del colore
+  players: [], byTag: new Map(), histBy: new Map(), battles: [], marks: [], seasons: [],
+  ranked: new Map(), S: new Map(), x0: 0, x1: 0,
+};
+if (!METRICS[state.metric]) state.metric = 'ladder';
 
 // ─────────── utilità ───────────
 const $ = (id) => document.getElementById(id);
-const fmt = (n) => (n ?? n === 0) ? Number(n).toLocaleString('it-IT') : '—';
+const fmt = (n) => (n ?? n === 0) && !Number.isNaN(n) ? Number(n).toLocaleString('it-IT') : '—';
+const signed = (n) => n == null ? '—' : n > 0 ? `+${fmt(n)}` : n < 0 ? `−${fmt(-n)}` : '±0';
+const cls = (n) => n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const league = (n) => n ? `Lega ${n}` : '—';
 const ago = (t) => {
   if (!t) return 'mai';
   const m = Math.round((Date.now() - new Date(t)) / 60000);
   return m < 1 ? 'adesso' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.round(m / 60)} h fa` : `${Math.round(m / 1440)} g fa`;
 };
-const fromDate = () => state.hours ? new Date(Date.now() - state.hours * 36e5) : new Date(0);
+const fromMs = () => state.hours ? Date.now() - state.hours * 36e5 : 0;
+const isDelta = () => state.metric === 'wins' || (state.metric === 'ladder' && state.mode === 'delta');
 const save = () => {
-  localStorage.setItem('clash-metric', state.metric);
-  localStorage.setItem('clash-hours', state.hours);
-  localStorage.setItem('clash-hidden', JSON.stringify([...state.hidden]));
+  store.set('clash-metric2', state.metric); store.set('clash-hours2', state.hours);
+  store.set('clash-mode', state.mode); store.set('clash-sel', state.sel); store.set('clash-slot', state.slot);
 };
+const colorOf = (tag) => SLOTS[state.slot[tag]] || '#5a6070';
+// dà a ogni evidenziato un colore libero, senza cambiare quello degli altri
+function fixSlots() {
+  const slot = {};
+  for (const t of state.sel) if (state.slot[t] != null && !Object.values(slot).includes(state.slot[t])) slot[t] = state.slot[t];
+  for (const t of state.sel) if (slot[t] == null) slot[t] = SLOTS.findIndex((_, i) => !Object.values(slot).includes(i));
+  state.slot = slot;
+}
+const dateFmt = new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const dayFmt = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' });
+const hourFmt = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
 
 // lettura REST da Supabase, a pagine da 1000 righe
 async function rest(table, params = '', optional = false) {
@@ -100,280 +124,430 @@ function rankedSeries(tag) {
   }
   return out;
 }
-
-// valore attuale di un giocatore per la metrica scelta (per chip e classifica)
-function current(p, metric = state.metric) {
-  const d = p.last_data || {};
-  if (metric === 'ladder') return ladder(d).now;
-  if (metric === 'level') return d.expLevel;
-  if (metric === 'wins') return d.wins;
-  const r = rankedSeries(p.tag).at(-1);
-  return r ? r.lg + r.steps / 100 : d.currentPathOfLegendSeasonResult?.leagueNumber || null;
-}
-function currentLabel(p) {
-  if (state.metric !== 'ranked') return fmt(current(p));
-  const r = rankedSeries(p.tag).at(-1);
+const rankedNow = (p) => state.ranked.get(p.tag)?.at(-1) || null;
+const rankedLabel = (r, p) => {
   if (r) return `L${r.lg} · ${r.steps}${r.exact ? '' : '*'}`;
-  const lg = p.last_data?.currentPathOfLegendSeasonResult?.leagueNumber;
+  const lg = p?.last_data?.currentPathOfLegendSeasonResult?.leagueNumber;
   return lg ? `L${lg}` : '—';
-}
+};
 
-// ─────────── grafico ───────────
-function series(p) {
-  const from = fromDate();
-  const nowIso = new Date().toISOString();
-  const mine = state.hist.filter((r) => r.tag === p.tag);
-  const extend = (pts) => (pts.length ? [...pts, { ...pts.at(-1), x: nowIso, now: true }] : pts);
-  const field = { ladder: 'trophies', level: 'exp_level', wins: 'wins' }[state.metric];
+// ─────────── serie per il grafico ───────────
+// punti {t, y} a gradini, dal bordo sinistro del periodo fino ad adesso
+function buildSeries(p) {
+  const from = fromMs(), now = Date.now();
+  let pts = [];
   if (state.metric === 'ranked') {
-    let pts = rankedSeries(p.tag);
-    if (!pts.length) pts = mine.filter((r) => r.pol_league).map((r) => ({ x: r.ts, y: r.pol_league, lg: r.pol_league, steps: null }));
-    // tieni l'ultimo punto prima del periodo, così la linea parte dal bordo sinistro
-    const before = pts.filter((q) => new Date(q.x) < from).at(-1);
-    pts = pts.filter((q) => new Date(q.x) >= from);
-    if (before) pts.unshift({ ...before, x: from.toISOString(), edge: true });
-    return { main: extend(pts) };
-  }
-  const all = mine.filter((r) => r[field] != null);
-  // l'ultimo dato prima del periodo fa da punto di partenza (i dati si salvano solo quando cambiano)
-  const before = all.filter((r) => new Date(r.ts) < from).at(-1);
-  const rows = all.filter((r) => new Date(r.ts) >= from);
-  const pts = rows.map((r) => ({ x: r.ts, y: r[field] }));
-  if (before) pts.unshift({ x: from.toISOString(), y: before[field], edge: true });
-  const main = extend(pts);
-  if (state.metric !== 'ladder' || !rows.some((r) => r.trophies_min !== r.trophies_max)) return { main };
-  return {
-    main,
-    max: rows.map((r) => ({ x: r.ts, y: r.trophies_max ?? r.trophies })),
-    min: rows.map((r) => ({ x: r.ts, y: r.trophies_min ?? r.trophies })),
-  };
-}
-
-// etichetta con il nome alla fine di ogni linea (quando i giocatori visibili sono pochi)
-const endLabels = {
-  id: 'endLabels',
-  afterDatasetsDraw(c) {
-    const vis = c.data.datasets.filter((d, i) => !d._band && c.isDatasetVisible(i));
-    if (!vis.length || vis.length > 8) return;
-    const { ctx, chartArea } = c;
-    const placed = [];
-    ctx.save();
-    ctx.font = '600 11px Inter, system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-    c.data.datasets.forEach((d, i) => {
-      if (d._band || !c.isDatasetVisible(i)) return;
-      const pt = c.getDatasetMeta(i).data.at(-1);
-      if (!pt) return;
-      let y = Math.min(Math.max(pt.y, chartArea.top + 6), chartArea.bottom - 6);
-      while (placed.some((py) => Math.abs(py - y) < 13)) y += 13;
-      placed.push(y);
-      ctx.fillStyle = d.borderColor;
-      ctx.fillText(d.label, chartArea.right + 8, y);
-    });
-    ctx.restore();
-  },
-};
-
-// linea verticale che segue il dito / il mouse
-const crosshair = {
-  id: 'crosshair',
-  afterDraw(c) {
-    const a = c.tooltip?.getActiveElements?.()[0];
-    if (!a) return;
-    const { ctx, chartArea } = c;
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,.18)';
-    ctx.setLineDash([3, 4]);
-    ctx.beginPath();
-    ctx.moveTo(a.element.x, chartArea.top);
-    ctx.lineTo(a.element.x, chartArea.bottom);
-    ctx.stroke();
-    ctx.restore();
-  },
-};
-
-function tooltipLabel(it) {
-  const r = it.raw;
-  if (state.metric !== 'ranked') return ` ${it.dataset.label}: ${fmt(r.y)}`;
-  const step = r.steps == null ? '' : ` · scalino ${r.steps}${r.exact ? '' : ' (stima)'}${r.gold ? ' · oro ' + r.gold : ''} · ${r.w}V ${r.l}S`;
-  const what = r.mark ? ` · ${r.mark === 'manuale' ? 'calibrato' : 'inizio stagione'}`
-    : r.res && !r.now && !r.edge ? ` · ${r.res === 'win' ? 'vinta' : r.res === 'loss' ? 'persa' : 'pari'}${r.opp ? ' vs ' + r.opp : ''}` : '';
-  return ` ${it.dataset.label}: ${league(r.lg)}${step}${what}`;
-}
-
-function drawChart() {
-  const datasets = [];
-  for (const p of state.players) {
-    const s = series(p);
-    const hidden = state.hidden.has(p.tag);
-    if (s.max) {
-      datasets.push({ label: p.name, _tag: p.tag, _band: true, data: s.max, hidden, borderWidth: 0, pointRadius: 0, stepped: true, fill: false });
-      datasets.push({ label: p.name, _tag: p.tag, _band: true, data: s.min, hidden, borderWidth: 0, pointRadius: 0, stepped: true, fill: '-1', backgroundColor: p.color + '26' });
+    let src = (state.ranked.get(p.tag) || []).map((q) => ({ ...q, t: Date.parse(q.x) }));
+    if (!src.length) {
+      src = (state.histBy.get(p.tag) || []).filter((r) => r.pol_league)
+        .map((r) => ({ t: Date.parse(r.ts), y: r.pol_league, lg: r.pol_league, steps: null }));
     }
-    datasets.push({
-      label: p.name || p.tag, _tag: p.tag, data: s.main, hidden,
-      borderColor: p.color, backgroundColor: p.color, borderWidth: 2.4, stepped: true,
-      pointRadius: (c) => (c.raw?.now || c.raw?.edge ? 0 : state.metric === 'ranked' ? 2.5 : 0),
-      pointHoverRadius: 5, pointBackgroundColor: p.color, pointBorderWidth: 0,
-    });
+    const before = src.filter((q) => q.t < from).at(-1);
+    pts = src.filter((q) => q.t >= from);
+    if (before) pts.unshift({ ...before, t: from, edge: true });
+  } else {
+    const field = METRICS[state.metric].field;
+    const rows = (state.histBy.get(p.tag) || []).filter((r) => r[field] != null);
+    let before = null;
+    for (const r of rows) {
+      const t = Date.parse(r.ts);
+      if (t < from) { before = r; continue; }
+      const q = { t, y: r[field] };
+      if (state.metric === 'ladder' && r.trophies_min != null && r.trophies_max != null && r.trophies_min !== r.trophies_max) {
+        q.lo = r.trophies_min; q.hi = r.trophies_max;
+      }
+      pts.push(q);
+    }
+    if (before) pts.unshift({ t: from, y: before[field], edge: true });
   }
-  applyFill(datasets);
-
-  const visible = datasets.filter((d) => !d._band && !d.hidden).length;
-  const labels = visible && visible <= 8;
-  const yTicks = state.metric === 'ranked'
-    ? { stepSize: 1, callback: (v) => (Number.isInteger(v) ? league(v) : '') }
-    : { callback: (v) => fmt(v) };
-
-  if (chart) chart.destroy();
-  chart = new Chart($('chart'), {
-    type: 'line',
-    data: { datasets },
-    plugins: [glow, endLabels, crosshair],
-    options: {
-      maintainAspectRatio: false, animation: { duration: 350 },
-      layout: { padding: { right: labels ? 86 : 4, top: 6 } },
-      interaction: { mode: 'nearest', intersect: false },
-      scales: {
-        x: {
-          type: 'time',
-          time: { tooltipFormat: 'dd/MM HH:mm', displayFormats: { minute: 'HH:mm', hour: 'HH:mm', day: 'dd/MM', week: 'dd/MM', month: 'MM/yy', quarter: 'MM/yy', year: 'yyyy' } },
-          grid: { color: 'rgba(255,255,255,.04)' }, border: { display: false },
-          ticks: { color: '#5a5f6d', maxRotation: 0, autoSkipPadding: 18, font: { family: 'Space Mono', size: 10 } },
-          min: state.hours ? fromDate() : undefined, max: new Date(),
-        },
-        y: {
-          grace: '6%', position: 'left', grid: { color: 'rgba(255,255,255,.05)' }, border: { display: false },
-          ticks: { color: '#8b8f9c', font: { family: 'Space Mono', size: 10 }, ...yTicks },
-        },
-      },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          filter: (it) => !it.dataset._band,
-          backgroundColor: 'rgba(18,21,29,.96)', borderColor: '#2c3242', borderWidth: 1, padding: 10, cornerRadius: 10,
-          titleFont: { family: 'Space Mono', size: 11 }, bodyFont: { family: 'Inter', size: 12, weight: '600' },
-          usePointStyle: true, boxPadding: 4,
-          callbacks: { label: tooltipLabel },
-        },
-      },
-    },
-  });
-  $('empty').hidden = visible > 0;
+  if (!pts.length) return null;
+  pts.push({ ...pts.at(-1), t: now, now: true, lo: undefined, hi: undefined });
+  const base = pts[0].y;
+  const last = pts.at(-1).y;
+  if (isDelta()) for (const q of pts) { q.abs = q.y; q.y -= base; if (q.lo != null) { q.lo -= base; q.hi -= base; } }
+  return { pts, base, last: isDelta() ? last - base : last, change: last - base };
 }
 
-// con pochi giocatori visibili le linee diventano più spesse e "luminose": il grafico si riscala da solo sui visibili
-function applyFill(datasets) {
-  const vis = datasets.filter((d) => !d._band && !d.hidden).length;
-  for (const d of datasets) if (!d._band) d.borderWidth = vis === 1 ? 3.2 : vis <= 3 ? 2.8 : 2.2;
-}
-const glow = {
-  id: 'glow',
-  beforeDatasetDraw(c, { index }) {
-    const d = c.data.datasets[index];
-    c.ctx.save();
-    if (d._band) return;
-    const vis = c.data.datasets.filter((x, i) => !x._band && c.isDatasetVisible(i)).length;
-    c.ctx.shadowColor = d.borderColor;
-    c.ctx.shadowBlur = vis <= 3 ? 14 : 6;
-  },
-  afterDatasetDraw(c) { c.ctx.restore(); },
-};
-
-// mostra / nasconde senza ridisegnare tutto: Chart.js ricalcola la scala sui soli visibili
-function toggle(tag, solo = false) {
-  if (solo) {
-    const onlyThis = state.players.every((p) => (p.tag === tag) !== state.hidden.has(p.tag));
-    state.hidden = onlyThis ? new Set() : new Set(state.players.map((p) => p.tag).filter((t) => t !== tag));
-  } else if (state.hidden.has(tag)) state.hidden.delete(tag);
-  else state.hidden.add(tag);
-  save();
-  if (chart) {
-    chart.data.datasets.forEach((d, i) => chart.setDatasetVisibility(i, !state.hidden.has(d._tag)));
-    chart.data.datasets.forEach((d) => { d.hidden = state.hidden.has(d._tag); });
-    applyFill(chart.data.datasets);
-    const visible = chart.data.datasets.filter((d) => !d._band && !d.hidden).length;
-    chart.options.layout.padding.right = visible && visible <= 8 ? 86 : 4;
-    $('empty').hidden = visible > 0;
-    chart.update();
+function computeSeries() {
+  state.S = new Map();
+  for (const p of state.players) {
+    const s = buildSeries(p);
+    if (s) state.S.set(p.tag, s);
   }
-  renderChips();
-  renderBoard();
+  const from = fromMs();
+  state.x1 = Date.now();
+  state.x0 = from || Math.min(...[...state.S.values()].map((s) => s.pts[0].t), state.x1 - 36e5);
 }
 
-// ─────────── chip (legenda) ───────────
-function renderChips() {
-  const sorted = [...state.players].sort((a, b) => (current(b) ?? -1) - (current(a) ?? -1));
-  $('chips').innerHTML = sorted.map((p) => `
-    <button class="chip ${state.hidden.has(p.tag) ? 'off' : ''}" style="--c:${p.color}" data-tag="${esc(p.tag)}" title="${esc(p.tag)}">
-      <i></i>${esc(p.name || p.tag)} <b>${esc(currentLabel(p))}</b>
-    </button>`).join('');
+// valore a un certo istante (linea a gradini = ultimo punto non successivo)
+function at(pts, t) {
+  let lo = 0, hi = pts.length - 1;
+  if (t < pts[0].t) return null;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pts[m].t <= t) lo = m; else hi = m - 1; }
+  return pts[lo];
 }
 
-// tocco = mostra/nascondi, doppio tocco = solo lui
-function bindToggles(container) {
-  let timer = null, lastTag = null;
-  container.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-tag]');
-    if (!el) return;
-    const tag = el.dataset.tag;
-    if (timer && lastTag === tag) { clearTimeout(timer); timer = null; toggle(tag, true); return; }
-    lastTag = tag;
-    timer = setTimeout(() => { timer = null; toggle(tag); }, 230);
+// valore principale per un giocatore (per ordinare la lista)
+function sortValue(p) {
+  const s = state.S.get(p.tag);
+  if (state.metric === 'ranked') { const r = rankedNow(p); return r ? r.lg + r.steps / 100 : (p.last_data?.currentPathOfLegendSeasonResult?.leagueNumber ?? -1); }
+  if (state.metric === 'ladder' && !isDelta()) return ladder(p.last_data).now ?? -1;
+  if (state.metric === 'level') return p.last_data?.expLevel ?? -1;
+  return s ? s.last : -Infinity;
+}
+
+// ─────────── scale ───────────
+function niceTicks(lo, hi, n, integer) {
+  if (lo === hi) { lo -= integer ? 1 : 10; hi += integer ? 1 : 10; }
+  const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  let step = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((s) => span / s <= n) || 10 * mag;
+  if (integer) step = Math.max(1, Math.round(step));
+  const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let v = a; v <= b + step / 2; v += step) ticks.push(+v.toFixed(6));
+  return { lo: a, hi: b, ticks };
+}
+const MIN = 6e4;
+const T_STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 4320, 10080, 20160, 43200, 86400, 129600, 259200].map((m) => m * MIN);
+function timeTicks(t0, t1, n) {
+  const step = T_STEPS.find((s) => (t1 - t0) / s <= n) || T_STEPS.at(-1);
+  const off = new Date(t0).getTimezoneOffset() * MIN;
+  const ticks = [];
+  for (let t = Math.ceil((t0 - off) / step) * step + off; t <= t1; t += step) {
+    // corregge l'ora legale: riallinea a mezzanotte locale per i passi da giorni
+    const d = new Date(t);
+    if (step >= 1440 * MIN && d.getHours() !== 0) { d.setHours(d.getHours() < 12 ? 0 : 24, 0, 0, 0); }
+    ticks.push(d.getTime());
+  }
+  const label = (t) => {
+    const d = new Date(t);
+    return step >= 1440 * MIN || (d.getHours() === 0 && d.getMinutes() === 0) ? dayFmt.format(d) : hourFmt.format(d);
+  };
+  return { ticks, label };
+}
+
+// ─────────── grafico (SVG) ───────────
+const plot = $('plot');
+let geo = null;     // geometria dell'ultimo disegno, per il dito/mouse
+let peekTag = null;
+
+function valueText(v, short = false) {
+  if (v == null) return '—';
+  if (state.metric === 'ranked') return short ? `L${Math.floor(v)}` : `Lega ${Math.floor(v)}`;
+  return isDelta() ? signed(v) : fmt(v);
+}
+
+function stepPath(pts, X, Y, key = 'y') {
+  let d = '';
+  for (let i = 0; i < pts.length; i++) {
+    const x = X(pts[i].t).toFixed(1), y = Y(pts[i][key] ?? pts[i].y).toFixed(1);
+    d += i === 0 ? `M${x} ${y}` : `H${x}V${y}`;
+  }
+  return d;
+}
+
+function draw() {
+  const W = plot.clientWidth, H = plot.clientHeight;
+  if (!W || !H) return;
+  const mobile = W < 520;
+  const sel = state.sel.filter((t) => state.S.has(t));
+  const focus = sel.length ? sel : [...state.S.keys()];
+  const integer = state.metric === 'level' || state.metric === 'wins';
+
+  // scala y sui giocatori evidenziati (o su tutti se nessuno)
+  let lo = Infinity, hi = -Infinity;
+  for (const t of focus) for (const q of state.S.get(t).pts) {
+    lo = Math.min(lo, q.lo ?? q.y, q.y); hi = Math.max(hi, q.hi ?? q.y, q.y);
+  }
+  if (isDelta()) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  let yt;
+  if (!Number.isFinite(lo)) yt = { lo: 0, hi: 1, ticks: [] };
+  else if (state.metric === 'ranked') {
+    const a = Math.floor(lo), b = Math.max(Math.ceil(hi + 0.001), a + 1);
+    yt = { lo: a, hi: b, ticks: Array.from({ length: b - a + 1 }, (_, i) => a + i) };
+  } else {
+    const pad = (hi - lo) * 0.08 || (integer ? 1 : 10);
+    yt = niceTicks(lo - (isDelta() && lo === 0 ? 0 : pad), hi + (isDelta() && hi === 0 ? 0 : pad), mobile ? 4 : 6, integer);
+  }
+
+  const labelW = sel.length ? (mobile ? 74 : 112) : 8;
+  const yLabW = Math.max(...yt.ticks.map((v) => valueText(v, true).length), 2) * 6.4 + 10;
+  const L = yLabW, R = W - labelW, T = 8, B = H - 22;
+  const X = (t) => L + (t - state.x0) / (state.x1 - state.x0 || 1) * (R - L);
+  const Y = (v) => B - (v - yt.lo) / (yt.hi - yt.lo || 1) * (B - T);
+  geo = { L, R, T, B, X, Y, W, H, invX: (x) => state.x0 + (x - L) / (R - L) * (state.x1 - state.x0) };
+
+  const out = [];
+  out.push(`<defs><clipPath id="clip"><rect x="${L}" y="${T - 4}" width="${R - L + 6}" height="${B - T + 8}"/></clipPath>`);
+  for (const t of sel) {
+    const c = colorOf(t);
+    out.push(`<linearGradient id="g${sel.indexOf(t)}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".22"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient>`);
+  }
+  out.push('</defs>');
+
+  // griglia e assi
+  for (const v of yt.ticks) {
+    const y = Y(v).toFixed(1);
+    out.push(`<line class="${isDelta() && v === 0 ? 'zero' : 'grid'}" x1="${L}" x2="${R}" y1="${y}" y2="${y}"/>`);
+    out.push(`<text class="tick" x="${L - 8}" y="${y}" dy="3.5" text-anchor="end">${esc(valueText(v, true))}</text>`);
+  }
+  const tt = timeTicks(state.x0, state.x1, Math.max(2, Math.floor((R - L) / (mobile ? 70 : 90))));
+  for (const t of tt.ticks) {
+    const x = X(t);
+    if (x < L + 14 || x > R - 14) continue;
+    out.push(`<text class="tick" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle">${esc(tt.label(t))}</text>`);
+  }
+
+  out.push('<g clip-path="url(#clip)">');
+  // contesto: tutti gli altri in grigio
+  for (const [t, s] of state.S) {
+    if (sel.includes(t)) continue;
+    out.push(`<path class="ghost${t === peekTag ? ' peek' : ''}" d="${stepPath(s.pts, X, Y)}"/>`);
+  }
+  // evidenziati: fascia min/max, area (se è uno solo), alone, linea
+  sel.forEach((t, i) => {
+    const s = state.S.get(t), c = colorOf(t);
+    const band = s.pts.filter((q) => q.lo != null);
+    for (const q of band) {
+      const nx = s.pts[s.pts.indexOf(q) + 1];
+      out.push(`<rect x="${X(q.t).toFixed(1)}" y="${Y(q.hi).toFixed(1)}" width="${Math.max(1, X(nx.t) - X(q.t)).toFixed(1)}" height="${Math.max(1, Y(q.lo) - Y(q.hi)).toFixed(1)}" fill="${c}" opacity=".16"/>`);
+    }
+    const d = stepPath(s.pts, X, Y);
+    if (sel.length === 1) out.push(`<path d="${d}V${B}H${X(s.pts[0].t).toFixed(1)}Z" fill="url(#g${i})"/>`);
+    out.push(`<path class="halo" stroke="${c}" d="${d}"/><path class="line" stroke="${c}" d="${d}"/>`);
   });
+  out.push('</g>');
+
+  // pallino finale + etichette nella colonna a destra, senza sovrapporsi
+  const labs = sel.map((t) => {
+    const s = state.S.get(t), q = s.pts.at(-1);
+    return { t, c: colorOf(t), name: state.byTag.get(t).name, y: Y(q.y), v: q.y, x: X(q.t) };
+  }).sort((a, b) => a.y - b.y);
+  const gap = mobile ? 28 : 30;
+  for (let i = 1; i < labs.length; i++) labs[i].y = Math.max(labs[i].y, labs[i - 1].y + gap);
+  const over = labs.length ? labs.at(-1).y - (B - 6) : 0;
+  if (over > 0) for (const l of labs) l.y -= over;
+  for (let i = labs.length - 2; i >= 0; i--) labs[i].y = Math.min(labs[i].y, labs[i + 1].y - gap);
+  for (const l of labs) {
+    const s = state.S.get(l.t), q = s.pts.at(-1);
+    out.push(`<circle cx="${l.x.toFixed(1)}" cy="${Y(q.y).toFixed(1)}" r="4" fill="${l.c}" stroke="#12151c" stroke-width="2"/>`);
+    const name = mobile && l.name.length > 9 ? l.name.slice(0, 8) + '…' : l.name;
+    out.push(`<text class="lab" x="${R + 10}" y="${l.y.toFixed(1)}" dy="-1">${esc(name)}</text>`);
+    out.push(`<text class="lab-v" x="${R + 10}" y="${l.y.toFixed(1)}" dy="12">${esc(endText(l.t))}</text>`);
+  }
+  if (!state.S.size) out.push(`<text class="empty" x="${(L + R) / 2}" y="${(T + B) / 2}" text-anchor="middle">Nessun dato in questo periodo</text>`);
+  out.push('<g id="hover"></g>');
+  plot.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(METRICS[state.metric].label)}">${out.join('')}</svg>`;
 }
 
-// ─────────── classifica ───────────
-function renderBoard() {
-  const from = fromDate();
-  const rows = state.players.map((p) => {
-    const d = p.last_data || {};
-    const lad = ladder(d);
-    const mine = state.hist.filter((r) => r.tag === p.tag);
-    const first = mine.filter((r) => new Date(r.ts) < from).at(-1) || mine.find((r) => new Date(r.ts) >= from);
-    const delta = first && lad.now != null ? lad.now - first.trophies : null;
-    const r = rankedSeries(p.tag).at(-1);
-    const lg = r?.lg || d.currentPathOfLegendSeasonResult?.leagueNumber;
-    const wr = d.wins + d.losses ? Math.round(d.wins * 100 / (d.wins + d.losses)) : null;
-    return { p, d, lad, delta, r, lg, wr };
-  }).sort((a, b) => (b.lad.now ?? -1) - (a.lad.now ?? -1));
+function endText(tag) {
+  const s = state.S.get(tag), p = state.byTag.get(tag);
+  if (state.metric === 'ranked') return rankedLabel(rankedNow(p), p);
+  return valueText(s.pts.at(-1).y);
+}
 
-  $('board').innerHTML = rows.map((x, i) => {
-    const dl = x.delta == null ? '' : x.delta > 0 ? `<span class="up">▲ ${fmt(x.delta)}</span>` : x.delta < 0 ? `<span class="down">▼ ${fmt(-x.delta)}</span>` : '<span class="flat">=</span>';
-    const ranked = x.lg ? `L${x.lg}${x.r ? ' · ' + x.r.steps + (x.r.exact ? '' : '*') : ''}` : 'no ranked';
-    return `<button class="row ${state.hidden.has(x.p.tag) ? 'off' : ''}" style="--c:${x.p.color}" data-tag="${esc(x.p.tag)}">
+// ─────────── lettura in alto (valori, e quelli sotto il dito) ───────────
+function readout(t = null) {
+  const sel = state.sel.filter((x) => state.byTag.has(x));
+  const when = t == null ? `<b>${esc(RANGE_NAME[state.hours] ?? '')}</b>` : `<b>${esc(dateFmt.format(new Date(t)))}</b>`;
+  if (!sel.length) {
+    const peek = peekTag && state.byTag.get(peekTag);
+    $('readout').innerHTML = `<div class="ro-time">${esc(METRICS[state.metric].label)} · ${when}</div>` + (peek
+      ? `<div class="ro-hint"><b>${esc(peek.name)}</b> · ${esc(valueAtText(peekTag, t))} — tocca per evidenziarlo</div>`
+      : '<div class="ro-hint">Tocca un giocatore qui sotto, o una linea, per evidenziarlo. Puoi confrontarne fino a 3.</div>');
+    return;
+  }
+  const many = sel.length > 2 ? ' many' : '';
+  $('readout').innerHTML = `<div class="ro-time">${esc(METRICS[state.metric].label)} · ${when}</div><div class="ro-items">${sel.map((tag) => {
+    const p = state.byTag.get(tag), [big, small, c] = roValues(p, t);
+    return `<button class="ro${many}" data-tag="${esc(tag)}" style="--c:${colorOf(p.tag)}" aria-label="Togli ${esc(p.name)}">
+      <span class="who"><i></i>${esc(p.name)}<s>×</s></span><span class="big ${c}">${esc(big)}</span><span class="small">${small}</span></button>`;
+  }).join('')}</div>`;
+}
+
+function valueAtText(tag, t) {
+  const s = state.S.get(tag);
+  if (!s) return '—';
+  const q = t == null ? s.pts.at(-1) : at(s.pts, t);
+  if (!q) return '—';
+  if (state.metric === 'ranked') return q.steps == null ? `Lega ${q.lg}` : `L${q.lg} · scalino ${q.steps}${q.exact ? '' : '*'}`;
+  return valueText(q.y);
+}
+
+// [numero grande, riga piccola, classe colore]
+function roValues(p, t) {
+  const s = state.S.get(p.tag);
+  if (!s) return ['—', 'nessun dato', ''];
+  const q = t == null ? s.pts.at(-1) : at(s.pts, t);
+  if (!q) return ['—', 'non ancora tracciato', ''];
+  const per = t == null ? 'nel periodo' : 'da inizio periodo';
+  switch (state.metric) {
+    case 'ladder': {
+      const abs = isDelta() ? q.abs : q.y, ch = abs - s.base;
+      return isDelta() ? [signed(q.y), `${fmt(abs)} coppe`, cls(q.y)] : [fmt(q.y), `<span class="${cls(ch)}">${signed(ch)}</span> ${per}`, ''];
+    }
+    case 'wins': return [signed(q.y), `vittorie ${per} · ${fmt(q.abs)} totali`, cls(q.y)];
+    case 'level': { const ch = q.y - s.base; return [`Liv. ${q.y}`, ch ? `<span class="up">+${ch}</span> ${per}` : `uguale ${per}`, '']; }
+    default: {
+      if (q.steps == null) return [`Lega ${q.lg}`, 'scalini sconosciuti', ''];
+      const res = q.res && t != null && !q.now && !q.edge ? ` · ${q.res === 'win' ? 'vinta' : q.res === 'loss' ? 'persa' : 'pari'}` : '';
+      return [`L${q.lg} · ${q.steps}${q.exact ? '' : '*'}`, `${q.w}V ${q.l}S in lega${q.gold ? ' · oro ' + q.gold : ''}${res}`, ''];
+    }
+  }
+}
+
+// ─────────── dito / mouse sul grafico ───────────
+function nearestTag(x, y) {
+  if (!geo) return null;
+  const t = geo.invX(x);
+  let best = null, bd = 26;
+  for (const [tag, s] of state.S) {
+    const q = at(s.pts, t);
+    if (!q) continue;
+    const d = Math.abs(geo.Y(q.y) - y);
+    if (d < bd) { bd = d; best = tag; }
+  }
+  return best;
+}
+
+function hover(x, y) {
+  if (!geo) return;
+  const g = plot.querySelector('#hover');
+  if (!g) return;
+  x = Math.min(Math.max(x, geo.L), geo.R);
+  const t = geo.invX(x);
+  const sel = state.sel.filter((tag) => state.S.has(tag));
+  let html = `<line class="cross" x1="${x}" x2="${x}" y1="${geo.T}" y2="${geo.B}"/>`;
+  if (!sel.length) {
+    const tag = nearestTag(x, y);
+    if (tag !== peekTag) { peekTag = tag; draw(); return hover(x, y); }
+  }
+  for (const tag of sel) {
+    const q = at(state.S.get(tag).pts, t);
+    if (q) html += `<circle cx="${x}" cy="${geo.Y(q.y).toFixed(1)}" r="4.5" fill="${colorOf(tag)}" stroke="#12151c" stroke-width="2"/>`;
+  }
+  g.innerHTML = html;
+  readout(t);
+}
+function unhover() {
+  const g = plot.querySelector('#hover');
+  if (g) g.innerHTML = '';
+  if (peekTag) { peekTag = null; draw(); }
+  readout();
+}
+
+let press = null;
+plot.addEventListener('pointerdown', (e) => {
+  const r = plot.getBoundingClientRect();
+  press = { x: e.clientX, y: e.clientY, t: Date.now(), rx: e.clientX - r.left, ry: e.clientY - r.top };
+  if (e.pointerType !== 'mouse') hover(press.rx, press.ry);
+});
+plot.addEventListener('pointermove', (e) => {
+  const r = plot.getBoundingClientRect();
+  if (e.pointerType === 'mouse' || press) hover(e.clientX - r.left, e.clientY - r.top);
+});
+plot.addEventListener('pointerup', (e) => {
+  const p = press; press = null;
+  if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 8 && Date.now() - p.t < 600) {
+    const tag = nearestTag(p.rx, p.ry);
+    if (tag) { peekTag = null; toggleSel(tag); }
+  }
+  if (e.pointerType !== 'mouse') setTimeout(unhover, 1200);
+});
+plot.addEventListener('pointercancel', () => { press = null; unhover(); });
+plot.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') unhover(); });
+
+// ─────────── selezione ───────────
+function toggleSel(tag) {
+  const i = state.sel.indexOf(tag);
+  if (i >= 0) state.sel.splice(i, 1);
+  else { state.sel.push(tag); if (state.sel.length > MAX_SEL) state.sel.shift(); }
+  fixSlots(); save();
+  draw(); readout(); renderList();
+}
+
+// ─────────── lista giocatori ───────────
+function sparkPath(s, w, h) {
+  if (!s || s.pts.length < 2) return '';
+  const ys = s.pts.map((q) => q.y), lo = Math.min(...ys), hi = Math.max(...ys);
+  const t0 = s.pts[0].t, t1 = s.pts.at(-1).t;
+  const X = (t) => 1 + (t - t0) / (t1 - t0 || 1) * (w - 2);
+  const Y = (v) => hi === lo ? h / 2 : h - 2 - (v - lo) / (hi - lo) * (h - 4);
+  return stepPath(s.pts, X, Y);
+}
+
+function rowValues(p) {
+  const d = p.last_data || {}, s = state.S.get(p.tag);
+  switch (state.metric) {
+    case 'ladder': {
+      const now = ladder(d).now, ch = s?.change;
+      return isDelta()
+        ? [signed(ch), `${fmt(now)}`, cls(ch), true]
+        : [fmt(now), ch == null ? '' : signed(ch), cls(ch), false];
+    }
+    case 'wins': return [signed(s?.change), `${fmt(d.wins)} tot.`, cls(s?.change), true];
+    case 'level': return [`${fmt(d.expLevel)}`, s?.change ? `+${s.change}` : '', 'up', false];
+    default: {
+      const r = rankedNow(p);
+      const mine = state.battles.filter((b) => b.tag === p.tag && Date.parse(b.battle_time) >= fromMs());
+      const w = mine.filter((b) => b.result === 'win').length, l = mine.filter((b) => b.result === 'loss').length;
+      return [rankedLabel(r, p), w + l ? `${w}V ${l}S` : '', '', false];
+    }
+  }
+}
+
+function pips(r) {
+  if (!r || r.steps == null) return '';
+  const n = Math.max(10, r.steps);
+  if (n > 14) return '';
+  return `<span class="pips">${Array.from({ length: n }, (_, i) => `<i class="${i < r.steps ? 'on' : ''}${r.gold && i === r.gold - 1 ? ' gold' : ''}"></i>`).join('')}</span>`;
+}
+
+function detail(p) {
+  const d = p.last_data || {}, lad = ladder(d), r = rankedNow(p);
+  const wr = d.wins + d.losses ? Math.round(d.wins * 100 / (d.wins + d.losses)) : null;
+  const rk = state.battles.filter((b) => b.tag === p.tag).slice(-10);
+  const stat = (k, v) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`;
+  return `<div class="detail">
+    <div class="stats">
+      ${stat('Coppe', fmt(lad.now))}${stat('Record', fmt(lad.best))}${stat('Livello', fmt(d.expLevel))}
+      ${stat('Ranked', esc(r ? `L${r.lg} · ${r.steps}${r.exact ? '' : '*'}` : rankedLabel(null, p)) + pips(r))}${stat('Vittorie', wr == null ? '—' : wr + '%')}${stat('Clan', esc(d.clan?.name || '—'))}
+    </div>
+    ${rk.length ? `<div class="form"><em>Ultime ranked</em>${rk.map((b) => `<span class="${b.result}">${b.result === 'win' ? 'V' : b.result === 'loss' ? 'S' : '='}</span>`).join('')}</div>` : ''}
+  </div>`;
+}
+
+function renderList() {
+  const rows = [...state.players].sort((a, b) => sortValue(b) - sortValue(a));
+  const titles = { ladder: isDelta() ? 'Chi sale di più' : 'Classifica coppe', ranked: 'Classifica ranked', wins: 'Vittorie nel periodo', level: 'Livello' };
+  $('list-title').textContent = titles[state.metric];
+  $('clear').hidden = !state.sel.length;
+  $('rows').innerHTML = rows.map((p, i) => {
+    const d = p.last_data || {}, sel = state.sel.includes(p.tag);
+    const [v, small, c, bigColored] = rowValues(p);
+    const r = rankedNow(p);
+    const meta = state.metric === 'ranked'
+      ? `liv ${fmt(d.expLevel)} · ${fmt(ladder(d).now)} coppe`
+      : `liv ${fmt(d.expLevel)} · ${rankedLabel(r, p)} · ${esc(d.clan?.name || 'senza clan')}`;
+    return `<button class="row${sel ? ' sel' : ''}" style="--c:${colorOf(p.tag)}" data-tag="${esc(p.tag)}" aria-pressed="${sel}">
       <span class="pos">${i + 1}</span>
-      <span class="nm">${esc(x.p.name || x.p.tag)}</span>
-      <span class="tr">${fmt(x.lad.now)}</span>
-      <span class="meta">liv ${fmt(x.d.expLevel)} · ${ranked} · ${x.wr ?? '—'}% · ${esc(x.d.clan?.name || 'senza clan')}</span>
-      <span class="dl">${dl}</span>
-      ${x.p.last_error ? `<span class="err-row">errore API: ${esc(x.p.last_error)}</span>` : ''}
+      <span class="who"><span class="nm"><i></i><span>${esc(p.name)}</span></span><span class="meta">${meta}</span></span>
+      <svg class="spark" viewBox="0 0 64 26" preserveAspectRatio="none"><path vector-effect="non-scaling-stroke" d="${sparkPath(state.S.get(p.tag), 64, 26)}"/></svg>
+      <span class="val ${bigColored ? c : ''}">${esc(v)}<small class="${bigColored ? 'muted' : c}">${esc(small)}</small></span>
+      ${p.last_error ? `<span class="err">errore API: ${esc(p.last_error)}</span>` : ''}
+      ${sel ? detail(p) : ''}
     </button>`;
   }).join('');
 }
 
-// ─────────── tabelle ───────────
-function renderRankedTable() {
-  const from = fromDate();
-  const rows = state.players.map((p) => {
-    const mine = state.battles.filter((b) => b.tag === p.tag && new Date(b.battle_time) >= from);
-    const w = mine.filter((b) => b.result === 'win').length, l = mine.filter((b) => b.result === 'loss').length;
-    const last = mine.slice(-10).map((b) => `<span class="${b.result}">${b.result === 'win' ? 'V' : b.result === 'loss' ? 'S' : '='}</span>`).join('');
-    return { p, w, l, last, s: rankedSeries(p.tag).at(-1) };
-  }).filter((r) => r.w + r.l || r.s).sort((a, b) => (b.s?.y ?? 0) - (a.s?.y ?? 0));
-  $('ranked-table').innerHTML = rows.length ? `<table><tr><th>Giocatore</th><th>Lega</th><th>Scalino</th><th>V</th><th>S</th><th>%</th><th>Ultime</th></tr>${rows.map((r) =>
-    `<tr><td class="nm" style="color:${r.p.color}">${esc(r.p.name)}</td><td>${league(r.s?.lg)}</td><td>${r.s?.steps ?? '—'}${r.s && !r.s.exact ? '*' : ''}</td><td>${r.w}</td><td>${r.l}</td><td>${r.w + r.l ? Math.round(r.w * 100 / (r.w + r.l)) + '%' : '—'}</td><td class="form">${r.last}</td></tr>`).join('')}</table>
-    <p class="note">Scalini ricostruiti dalle partite (+1 vittoria, −1 sconfitta) a partire da calibrazione, inizio stagione o cambio di lega. * = stima. V/S nel periodo scelto.</p>`
-    : '<p class="muted">Ancora nessuna partita ranked salvata.</p>';
-}
-
+// ─────────── stagioni ───────────
 function renderSeasons() {
   const keys = [...new Set(state.seasons.map((s) => s.season))].sort().reverse().slice(0, 6);
   if (!keys.length) { $('seasons').innerHTML = '<p class="muted">Ancora nessuna stagione salvata.</p>'; return; }
   const name = (k) => new Date(+k.slice(0, 4), +k.slice(4) - 1, 1).toLocaleDateString('it-IT', { month: 'short', year: '2-digit' });
   const ps = state.players.filter((p) => state.seasons.some((s) => s.tag === p.tag));
   $('seasons').innerHTML = `<table><tr><th>Giocatore</th>${keys.map((k) => `<th>${name(k)}</th>`).join('')}</tr>${ps.map((p) =>
-    `<tr><td class="nm" style="color:${p.color}">${esc(p.name)}</td>${keys.map((k) => {
+    `<tr><td class="nm">${esc(p.name)}</td>${keys.map((k) => {
       const s = state.seasons.find((x) => x.tag === p.tag && x.season === k);
       return `<td>${s ? fmt(s.trophies) + (s.best_trophies > s.trophies ? `<small> max ${fmt(s.best_trophies)}</small>` : '') : '—'}</td>`;
     }).join('')}</tr>`).join('')}</table>`;
@@ -388,17 +562,17 @@ function setLive(ok, text) {
 function renderAll() {
   document.querySelectorAll('#metrics button').forEach((b) => b.classList.toggle('on', b.dataset.m === state.metric));
   document.querySelectorAll('#ranges button').forEach((b) => b.classList.toggle('on', Number(b.dataset.hours) === state.hours));
-  drawChart();
-  renderChips();
-  renderBoard();
-  renderRankedTable();
-  renderSeasons();
+  document.querySelectorAll('#mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.mode));
+  $('mode').hidden = state.metric !== 'ladder';
+  computeSeries();
+  draw(); readout(); renderList(); renderSeasons();
 }
 
 async function load() {
+  $('stage').classList.add('loading');
   try {
     // 30 giorni in più prima del periodo, per sapere il valore di partenza
-    const from = state.hours ? new Date(fromDate() - 30 * 864e5).toISOString() : '1970-01-01T00:00:00Z';
+    const from = state.hours ? new Date(fromMs() - 30 * 864e5).toISOString() : '1970-01-01T00:00:00Z';
     const [players, hist, battles, marks, seasons] = await Promise.all([
       rest('cr_players', '&active=eq.true&order=added_at'),
       rest('cr_snapshots', `&ts=gte.${encodeURIComponent(from)}&order=ts`),
@@ -406,15 +580,23 @@ async function load() {
       rest('cr_ranked_marks', '&order=at', true),
       rest('cr_seasons', '&order=season', true),
     ]);
-    state.players = players.map((p, i) => ({ ...p, name: p.name || p.tag, color: COLORS[i % COLORS.length] }));
-    Object.assign(state, { hist, battles, marks, seasons });
+    state.players = players.map((p) => ({ ...p, name: p.name || p.tag }));
+    state.byTag = new Map(state.players.map((p) => [p.tag, p]));
+    state.histBy = new Map();
+    for (const r of hist) { if (!state.histBy.has(r.tag)) state.histBy.set(r.tag, []); state.histBy.get(r.tag).push(r); }
+    Object.assign(state, { battles, marks, seasons });
+    state.ranked = new Map(state.players.map((p) => [p.tag, rankedSeries(p.tag)]));
+    if (!Array.isArray(state.sel)) state.sel = state.byTag.has(ME) ? [ME] : state.players.slice(0, 1).map((p) => p.tag);
+    state.sel = state.sel.filter((t) => state.byTag.has(t)).slice(-MAX_SEL);
+    fixSlots();
     renderAll();
     const last = players.map((p) => p.last_checked).filter(Boolean).sort().at(-1);
     setLive(true, `aggiornato ${ago(last)}`);
   } catch (e) {
     setLive(false, 'errore');
-    $('board').innerHTML = `<p class="err-row">Errore nel caricare i dati: ${esc(e.message)}</p>`;
+    $('rows').innerHTML = `<p class="err">Errore nel caricare i dati: ${esc(e.message)}</p>`;
   }
+  $('stage').classList.remove('loading');
 }
 
 // ─────────── eventi ───────────
@@ -424,13 +606,18 @@ $('metrics').addEventListener('click', (e) => {
 });
 $('ranges').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  state.hours = Number(b.dataset.hours); save(); load();
+  state.hours = Number(b.dataset.hours); save(); renderAll(); load();
 });
-$('all').addEventListener('click', () => { state.hidden = new Set(); save(); renderAll(); });
-$('none').addEventListener('click', () => { state.hidden = new Set(state.players.map((p) => p.tag)); save(); renderAll(); });
-bindToggles($('chips'));
-bindToggles($('board'));
+$('mode').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b || b.dataset.mode === state.mode) return;
+  state.mode = b.dataset.mode; save(); renderAll();
+});
+$('rows').addEventListener('click', (e) => { if (e.target.closest('.detail')) return; const el = e.target.closest('[data-tag]'); if (el) toggleSel(el.dataset.tag); });
+$('readout').addEventListener('click', (e) => { const el = e.target.closest('[data-tag]'); if (el) toggleSel(el.dataset.tag); });
+$('clear').addEventListener('click', () => { state.sel = []; save(); draw(); readout(); renderList(); });
+let rz = null;
+new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(draw, 60); }).observe(plot);
 
-if (!METRICS[state.metric]) state.metric = 'ladder';
+if (!Array.isArray(state.sel) && state.sel !== null) state.sel = null;
 load();
 setInterval(load, 5 * 60 * 1000);
