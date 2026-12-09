@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0c11">
+  <meta name="theme-color" content="#0b0d12">
   <title>Clash Tracker · ace1af</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800;900&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="clash.css">
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="clash.css?v=14">
 </head>
 <body>
   <header class="bar">
@@ -18,60 +18,56 @@
   </header>
 
   <main>
-    <!-- GRAFICO PRINCIPALE -->
-    <section class="hero">
-      <div class="hero-top">
-        <nav class="tabs" id="metrics" aria-label="Cosa mostrare">
-          <button data-m="ladder" class="on">Ladder</button>
-          <button data-m="ranked">Ranked</button>
-          <button data-m="level">Livello</button>
-          <button data-m="wins">Vittorie</button>
-        </nav>
-        <nav class="seg" id="ranges" aria-label="Periodo">
+    <div class="controls">
+      <nav class="seg metrics" id="metrics" aria-label="Cosa mostrare">
+        <button data-m="ladder">Ladder</button>
+        <button data-m="ranked">Ranked</button>
+        <button data-m="wins">Vittorie</button>
+        <button data-m="level">Livello</button>
+      </nav>
+      <div class="sub">
+        <nav class="seg ranges" id="ranges" aria-label="Periodo">
           <button data-hours="2">2h</button>
           <button data-hours="24">24h</button>
-          <button data-hours="168" class="on">7g</button>
+          <button data-hours="168">7g</button>
           <button data-hours="720">30g</button>
           <button data-hours="8760">1a</button>
           <button data-hours="0">Tutto</button>
         </nav>
+        <nav class="seg mode" id="mode" aria-label="Come mostrare le coppe">
+          <button data-mode="delta" title="Tutti partono da zero: si vede chi sale e chi scende">± Variazione</button>
+          <button data-mode="abs" title="Coppe vere">Coppe</button>
+        </nav>
       </div>
+    </div>
 
-      <div class="chips-wrap">
-        <div class="chips" id="chips"></div>
-        <div class="chip-actions">
-          <button id="all">Tutti</button>
-          <button id="none">Nessuno</button>
-        </div>
-      </div>
-
-      <div class="chart"><canvas id="chart"></canvas><p class="empty" id="empty" hidden>Seleziona almeno un giocatore</p></div>
-      <p class="hint">Tocca un nome per nasconderlo<span class="long"> o mostrarlo</span> · doppio tocco = solo lui</p>
-    </section>
-
-    <!-- CLASSIFICA -->
-    <section class="block">
-      <h2>Classifica</h2>
-      <div class="board" id="board"></div>
-    </section>
-
-    <div class="cols">
-      <section class="block">
-        <h2>Ranked · lega e scalini</h2>
-        <div id="ranked-table" class="table"></div>
+    <div class="layout">
+      <!-- grafico: resta fermo in alto mentre scorri la lista -->
+      <section class="stage" id="stage">
+        <div class="readout" id="readout"></div>
+        <div class="plot" id="plot" aria-label="Grafico"></div>
       </section>
-      <section class="block">
-        <h2>Stagioni ladder</h2>
-        <div id="seasons" class="table"></div>
+
+      <!-- giocatori: tocca per evidenziare nel grafico -->
+      <section class="list">
+        <div class="list-head">
+          <h2 id="list-title">Giocatori</h2>
+          <button class="clear" id="clear" hidden>Togli evidenziati</button>
+        </div>
+        <div id="rows"></div>
       </section>
     </div>
 
-    <p class="foot">Dati: API ufficiale Clash Royale tramite il proxy di RoyaleAPI, controllati ogni 5 minuti.
-      Nel grafico ladder le fasce chiare mostrano minimo e massimo dei periodi compattati.</p>
+    <details class="block" id="seasons-box">
+      <summary>Stagioni ladder</summary>
+      <div id="seasons" class="table"></div>
+    </details>
+
+    <p class="foot">Tocca un giocatore (o la sua linea) per evidenziarlo, fino a 3 insieme. Trascina il dito sul grafico per leggere i valori nel tempo.
+      Ranked: scalini ricostruiti dalle partite (+1 vittoria, −1 sconfitta, gradini d'oro), * = stima.
+      Dati: API ufficiale Clash Royale tramite il proxy di RoyaleAPI, controllati ogni 5 minuti.</p>
   </main>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
-  <script type="module" src="clash.js"></script>
+  <script type="module" src="clash.js?v=14"></script>
 </body>
 </html>
