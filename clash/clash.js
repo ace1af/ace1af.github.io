@@ -18,7 +18,7 @@ const state = {
   metric: localStorage.getItem('clash-metric') || 'ladder',
   hours: Number(localStorage.getItem('clash-hours') ?? 168),
   hidden: new Set(JSON.parse(localStorage.getItem('clash-hidden') || '[]')),
-  players: [], hist: [], battles: [], marks: [], seasons: [],
+  players: [], hist: [], battles: [], marks: [], seasons: [], resets: [],
 };
 let chart = null;
 
@@ -57,10 +57,17 @@ async function rest(table, params = '', optional = false) {
   }
 }
 
-// coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase)
+// stagione ladder in corso secondo il calendario dei reset (cr_season_resets), es. '202612'
+const seasonKey = () => state.resets.filter((r) => new Date(r.at) <= new Date()).at(-1)?.season_key || null;
+
+// coppe ladder vere: sopra 14.000 stanno nel trophy road stagionale (stessa regola di cr_ladder in Supabase).
+// Dopo un reset vale la stagione nuova anche se il giocatore non ci ha ancora giocato (= 14.000).
 function ladder(d = {}) {
+  const key = seasonKey(), curKey = key && `seasonal-trophy-road-${key}`;
   const roads = Object.entries(d.progress || {}).filter(([k]) => k.startsWith('seasonal-trophy-road-'));
-  const cur = roads.filter(([, v]) => (v?.bestTrophies || 0) > 0).sort(([a], [b]) => b.localeCompare(a))[0];
+  const cur = roads.filter(([k, v]) => (!curKey || k >= curKey)
+    && ((v?.bestTrophies || 0) > 0 || (k === curKey && (d.trophies || 0) >= 14000)))
+    .sort(([a], [b]) => b.localeCompare(a))[0];
   const best = Math.max(d.bestTrophies || 0, ...roads.map(([, v]) => v?.bestTrophies || 0));
   return { now: cur ? Math.max(d.trophies || 0, cur[1].trophies) : d.trophies, best: best || null };
 }
@@ -82,7 +89,8 @@ function rankedSeries(tag) {
     if (e.m) {
       if (new Date(e.t) > new Date()) continue;   // punto fermo nel futuro (es. prossima stagione)
       if (e.m.league) lg = e.m.league;
-      steps = e.m.steps; w = 0; l = 0; exact = true; gold = 0;
+      steps = e.m.steps; w = 0; l = 0; exact = true;
+      gold = e.m.kind === 'stagione' ? steps : 0;   // a inizio stagione lo scalino di partenza è il pavimento
       known = e.m.kind !== 'manuale';             // inizio stagione: tutti ripartono da zero vittorie
       if (lg) out.push({ x: e.t, y: lg + Math.min(steps, 9) / 10, lg, steps, w, l, exact, gold: known ? gold : null, mark: e.m.kind });
       continue;
@@ -399,15 +407,16 @@ async function load() {
   try {
     // 30 giorni in più prima del periodo, per sapere il valore di partenza
     const from = state.hours ? new Date(fromDate() - 30 * 864e5).toISOString() : '1970-01-01T00:00:00Z';
-    const [players, hist, battles, marks, seasons] = await Promise.all([
+    const [players, hist, battles, marks, seasons, resets] = await Promise.all([
       rest('cr_players', '&active=eq.true&order=added_at'),
       rest('cr_snapshots', `&ts=gte.${encodeURIComponent(from)}&order=ts`),
       rest('cr_battles', '&type=eq.pathOfLegend&order=battle_time', true),
       rest('cr_ranked_marks', '&order=at', true),
       rest('cr_seasons', '&order=season', true),
+      rest('cr_season_resets', '&order=at', true),
     ]);
     state.players = players.map((p, i) => ({ ...p, name: p.name || p.tag, color: COLORS[i % COLORS.length] }));
-    Object.assign(state, { hist, battles, marks, seasons });
+    Object.assign(state, { hist, battles, marks, seasons, resets });
     renderAll();
     const last = players.map((p) => p.last_checked).filter(Boolean).sort().at(-1);
     setLive(true, `aggiornato ${ago(last)}`);
