@@ -17,7 +17,7 @@ const METRICS = {
   wins:   { label: 'Vittorie', field: 'wins' },
   level:  { label: 'Livello', field: 'exp_level' },
 };
-const RANGE_NAME = { 2: 'ultime 2 ore', 24: 'ultime 24 ore', 168: 'ultimi 7 giorni', 720: 'ultimi 30 giorni', 8760: "ultimo anno", 0: 'da sempre' };
+const RANGE_NAME = { 2: 'ultime 2 ore', 24: 'ultime 24 ore', 72: 'ultimi 3 giorni', 168: 'ultimi 7 giorni', 720: 'ultimi 30 giorni', 8760: "ultimo anno", 0: 'da sempre' };
 
 const store = {
   get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
