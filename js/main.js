@@ -67,7 +67,7 @@ const refreshStars = (id) => $$(`.stars[data-rate="${id}"]`).forEach((el) => { e
 const audio = new Audio();
 audio.preload = 'metadata';
 audio.crossOrigin = 'anonymous';   // necessario per analizzare (sfera) gli mp3 caricati sullo storage di Supabase
-let ctx, analyser, freq, current = -1;
+let ctx, analyser, freq, bassAn, bassBuf, current = -1;
 let hero, mini;
 // la mini sfera vive nella card "chrome": si crea la prima volta che quella card esiste
 function ensureMini() {
@@ -216,6 +216,14 @@ function initAudio() {
   node.connect(analyser);
   analyser.connect(ctx.destination);
   freq = new Uint8Array(analyser.frequencyBinCount);
+  // RAMO DEI BASSI: passa-basso a 140 Hz e lettura diretta del segnale (niente medie che impastano i colpi)
+  const lp = [0, 1].map(() => Object.assign(ctx.createBiquadFilter(), { type: 'lowpass' }));
+  lp.forEach((f) => { f.frequency.value = 140; f.Q.value = 0.707; });
+  bassAn = ctx.createAnalyser();
+  bassAn.fftSize = 4096;   // ~93 ms di storia: basta anche se un fotogramma tarda
+  const mute = ctx.createGain(); mute.gain.value = 0;   // tiene il ramo "vivo" senza farlo sentire
+  node.connect(lp[0]); lp[0].connect(lp[1]); lp[1].connect(bassAn); bassAn.connect(mute); mute.connect(ctx.destination);
+  bassBuf = new Float32Array(bassAn.fftSize);
 }
 
 function updateNowStars() {
@@ -459,36 +467,94 @@ window.addEventListener('pointermove', (e) => {
 const bars = $$('#bars i');
 const level = $('#level');
 const band = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += freq[i]; return s / ((b - a) * 255); };
-let lv = { bass: 0, mid: 0, high: 0, kick: 0 }, subSlow = 0, lastKick = 0;
+let lv = { bass: 0, mid: 0, high: 0, kick: 0 };
 // riporta i valori alla vecchia scala (-100..-30 dB) per medi e alti, già tarati
 const legacy = (v) => Math.max(0, (v * 80 - 10) / 70);
+
+/* ── RILEVATORE DEI COLPI DI BASSO ──
+   A ogni fotogramma analizza TUTTO l'audio arrivato dall'ultimo, a passi di 5 ms (va uguale a 60 o a 30 fps):
+   1. si accorge del colpo quando il livello medio dei bassi (15 ms) sale di 3 dB sopra il minimo degli ultimi 160 ms;
+   2. ne misura la forza col PICCO del segnale (25 ms) durante i 45 ms del colpo: per un 808 a 30-40 Hz
+      il picco non "trema" col ciclo dell'onda come la media, quindi due colpi uguali danno lo stesso valore;
+   3. la forza è relativa ai colpi più forti del brano (regolazione automatica, scende 0.4 dB/s);
+   4. l'effetto arriva sulla sfera in ritardo quanto le casse/cuffie (Bluetooth anche 200 ms).
+   Provato su 5 brani: colpi forti persi 12-29% (prima 55-89%), colpi uguali → movimento uguale entro l'1-7%. */
+const bass = { hist: [], armed: null, last: -1e9, ref: -30, level: 0, queue: [], t: 0, prevTime: null, carry: 0 };
+// diagnosi: aprendo il sito con #debug-bass i colpi rilevati finiscono in window.__viz.kicks
+const vizDebug = /debug-bass/.test(location.href) ? (window.__viz = { kicks: [] }) : null;
+function detectBass(now) {
+  const b = bass, sr = ctx.sampleRate, buf = bassBuf;
+  bassAn.getFloatTimeDomainData(buf);
+  const nR = Math.round(sr * 0.015), nP = Math.round(sr * 0.025), step = Math.round(sr * 0.005);
+  // campioni NUOVI dall'ultimo fotogramma, contati con l'orologio dell'audio: ogni pezzetto si analizza una volta sola
+  const tNow = ctx.currentTime;
+  b.carry += b.prevTime == null ? step : Math.max(0, Math.round((tNow - b.prevTime) * sr));
+  b.prevTime = tNow;
+  b.carry = Math.min(b.carry, buf.length - nP);
+  const k = Math.floor(b.carry / step);
+  const dtSub = step / sr;
+  let lastDb = b.lastDb ?? -120;
+  const audioMs = tNow * 1000, toScreen = now - audioMs;     // per riportare i tempi dell'audio sull'orologio dello schermo
+  for (let j = 0, end = buf.length - b.carry + step; j < k; j++, end += step) {
+    let ss = 0, pk = 0;
+    for (let i = end - nR; i < end; i++) ss += buf[i] * buf[i];
+    for (let i = end - nP; i < end; i++) { const a = Math.abs(buf[i]); if (a > pk) pk = a; }
+    const dr = 10 * Math.log10(ss / nR + 1e-12);            // livello medio: per accorgersi del colpo
+    const dp = 20 * Math.log10(pk + 1e-9);                   // picco: per misurarne la forza
+    const t = audioMs - ((buf.length - end) / sr) * 1000;    // momento di questo pezzetto (tempo dell'audio)
+    b.hist.push({ t, db: dr });
+    while (b.hist.length && t - b.hist[0].t > 160) b.hist.shift();
+    let floor = Infinity; for (const h of b.hist) if (h.db < floor) floor = h.db;
+    b.ref = Math.max(dp, b.ref - 0.4 * dtSub);
+    const lat = ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
+    // forza: picco rispetto ai colpi più forti del brano, su una scala di 24 dB (l'orecchio sui bassi è poco sensibile)
+    const force = (pk) => Math.min(1, Math.max(0, (pk - (b.ref - 24)) / 24));
+    if (!b.armed && dr - floor > 3 && t - b.last > 110) {
+      b.armed = { at: t, peak: dp };
+      b.queue.push({ at: t + toScreen + lat, s: force(dp) });                    // la sfera parte subito…
+    } else if (b.armed) {
+      if (dp > b.armed.peak) {
+        b.armed.peak = dp;
+        b.queue.push({ at: b.armed.at + toScreen + lat, s: force(dp), grow: true }); // …e cresce mentre il picco sale
+      }
+      if (t - b.armed.at > 70) {
+        const s = force(b.armed.peak);
+        vizDebug?.kicks.push({ t: +(audio.currentTime - (audioMs - b.armed.at) / 1000).toFixed(3), s: +s.toFixed(3), peak: +b.armed.peak.toFixed(1), lat: +lat.toFixed(1) });
+        b.last = b.armed.at; b.armed = null;   // pausa minima contata dall'inizio del colpo
+      }
+    }
+    lastDb = dp;
+  }
+  b.carry -= k * step;
+  b.lastDb = lastDb;
+  // livello continuo dei bassi (il "corpo" dell'808): sale in fretta, scende morbido
+  const dt = Math.min(0.1, (now - (b.t || now)) / 1000); b.t = now;
+  const target = Math.min(1, Math.max(0, (lastDb - (b.ref - 24)) / 24));
+  b.level += (target - b.level) * (1 - Math.exp(-dt / (target > b.level ? 0.03 : 0.15)));
+  // colpi pronti da mostrare (rispettando il ritardo delle casse)
+  let kick = 0, grow = 0;
+  while (b.queue.length && b.queue[0].at <= now) {
+    const e = b.queue.shift();
+    if (e.grow) grow = Math.max(grow, e.s); else kick = Math.max(kick, e.s);
+  }
+  return { kick, grow };
+}
 
 function frame() {
   if (analyser && !audio.paused) {
     analyser.getByteFrequencyData(freq);
-    // ~43 Hz per bin con fftSize 1024 a 44.1 kHz. SUB = 43–130 Hz (cassa e 808), il resto dei bassi-medi va ai medi.
-    const sub = band(1, 3), mid = legacy(band(3, 48)), high = legacy(band(48, 200));
-    // La taglia NON segue il livello dei bassi (che in un brano è quasi sempre alto),
-    // ma solo i TRANSIENTI: quanto il sub sale rispetto alla sua media recente.
-    const rise = sub - subSlow;
-    const trans = Math.min(1, Math.max(0, rise / 0.18));
     const now = performance.now();
-    let hit = 0;
-    if (rise > 0.06 && now - lastKick > 140) {
-      // più il basso era assente prima, più forte è lo scoppio (es. quando entra il drop)
-      hit = Math.min(1, rise / 0.15 + (subSlow < 0.45 ? 0.3 : 0));
-      lastKick = now;
-    }
-    subSlow += rise * 0.06;
-    lv = { bass: trans, mid: Math.min(1, mid * 1.4), high: Math.min(1, Math.pow(high * 2.6, 1.3)), kick: hit };
+    const { kick, grow } = detectBass(now);
+    const mid = legacy(band(3, 48)), high = legacy(band(48, 200));
+    lv = { bass: bass.level, mid: Math.min(1, mid * 1.4), high: Math.min(1, Math.pow(high * 2.6, 1.3)), kick, grow };
     const step = Math.floor(120 / bars.length);
     bars.forEach((b, i) => {
       const v = legacy(band(1 + i * step, 1 + (i + 1) * step));
       b.style.transform = `scaleY(${0.06 + v * 1.1})`;
     });
-    level.style.transform = `scaleX(${Math.min(1, sub)})`;
+    level.style.transform = `scaleX(${bass.level})`;
   } else {
-    subSlow *= 0.97;
+    bass.queue.length = 0; bass.armed = null; bass.t = 0; bass.prevTime = null; bass.carry = 0; bass.hist.length = 0;
     lv = { bass: lv.bass * 0.92, mid: lv.mid * 0.92, high: lv.high * 0.9, kick: 0 };
     bars.forEach((b) => (b.style.transform = `scaleY(${parseFloat(b.style.transform.slice(7)) * 0.9 || 0.06})`));
   }

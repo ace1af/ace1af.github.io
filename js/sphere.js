@@ -179,7 +179,7 @@ export class LiquidSphere {
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, detail, detail), mat);
     scene.add(this.mesh);
 
-    this.boom = 0; this.size = 0.9; this.vel = 0; this.baseZ = 7.6;
+    this.boom = 0; this.size = 0.9; this.vel = 0; this.baseZ = 7.6; this.pulseT = -1; this.pulseS = 0; this.pulseFrom = 0;
     this.waiting = wait;    // true = resta invisibile finché non parte intro()
     this.introT = -1;
     this.clock = new THREE.Clock();
@@ -244,7 +244,7 @@ export class LiquidSphere {
     const u = this.uniforms;
     const calm = this.calm ? 0.35 : 1;
     // il tempo accelera con l'energia: il liquido "corre" sul beat
-    u.uTime.value += dt * (0.6 + bass * 2.2 + mid * 1.1);
+    u.uTime.value += dt * (0.6 + bass * 0.9 + mid * 1.1 + this.boom * 1.6);
     u.uBass.value += (bass - u.uBass.value) * (bass > u.uBass.value ? 0.5 : 0.12);
     u.uMid.value += (mid - u.uMid.value) * 0.3;
     // gli aculei scattano fuori subito e rientrano più lentamente
@@ -255,22 +255,40 @@ export class LiquidSphere {
     this.sinceKick += dt;
     // da ferma ogni tanto "respira" con un battito leggero, così non è mai immobile
     if (!kick && this.introT < 0 && this.sinceKick > 3.4 && bass + mid + high < 0.05 && !this.calm) kick = 0.32 + Math.random() * 0.12;
+    // COLPO: fa partire sempre lo stesso impulso (salita 30 ms, discesa ~0,2 s), proporzionale alla forza.
+    // Niente spinte sommate a una molla già in movimento: due colpi uguali = due movimenti uguali.
     if (kick > 0) {
       this.sinceKick = 0;
-      this.boom = Math.max(this.boom, kick);
-      this.vel += kick * 5.2;
+      this.pulseFrom = this.boom;
+      this.pulseS = Math.max(kick, this.boom);
+      this.pulseT = 0;
       this.spin += kick * 2.4 * (Math.random() < 0.5 ? -1 : 1);
       this.shock(kick * 1.15);
     }
-    this.boom *= Math.exp(-dt * 4.2);
+    // il colpo in corso è più forte di quanto sembrava all'inizio: alza l'impulso senza ripartire da capo
+    const grow = (this.levels.grow || 0) * calm;
+    if (grow > this.pulseS && this.pulseT >= 0 && this.pulseT < 0.09) {
+      this.pulseS = grow;
+      this.uniforms.uRipAmp.value[(this.rip + 3) % 4] = Math.min(1.25, grow * 1.15);   // anche l'onda d'urto
+    }
+    if (this.pulseT >= 0) {
+      this.pulseT += dt;
+      const a = Math.min(1, this.pulseT / 0.03);
+      const d = Math.exp(-Math.max(0, this.pulseT - 0.03) / 0.19);
+      this.boom = (this.pulseFrom + (this.pulseS - this.pulseFrom) * a) * d;
+      if (this.boom < 0.002) { this.pulseT = -1; this.boom = 0; }
+    } else {
+      this.boom *= Math.exp(-dt * 4.2);   // (entrata e altri effetti)
+    }
     this.spin *= Math.exp(-dt * 2.2);
     for (let i = 0; i < 4; i++) {
       u.uRip.value[i].w += dt;
       if (u.uRip.value[i].w > 2.6) u.uRipAmp.value[i] = 0;
     }
     // a riposo torna sempre alla taglia base: si gonfia solo per i colpi
-    const target = 0.84 + u.uBass.value * 0.07;
-    this.vel += ((target - this.size) * 150 - this.vel * 8) * dt;
+    // la taglia insegue: base + corpo dei bassi + impulso del colpo (molla un po' elastica, sempre uguale)
+    const target = 0.84 + u.uBass.value * 0.06 + this.boom * 0.26 * calm;
+    this.vel += ((target - this.size) * 260 - this.vel * 18) * dt;
     this.size += this.vel * dt;
     u.uBoom.value = this.boom;
     u.uVib.value += dt * 70;
