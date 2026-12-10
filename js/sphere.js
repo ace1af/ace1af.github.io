@@ -42,9 +42,9 @@ float disp(vec3 p){
   float tw = p.y * uTwist; float c = cos(tw), s = sin(tw);
   p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
   // BASSI: rigonfiamenti larghi e morbidi (bassa frequenza = forme tonde)
-  // (uBass qui è solo il TRANSIENTE del sub, uBoom lo scoppio: a riposo la forma torna calma)
-  float n=snoise(p*0.75+vec3(uSeed,t*0.16,t*0.11))*(0.2+uBass*0.2+uBoom*0.22);
-  n+=uBoom*0.16*(0.6+0.4*snoise(p*0.5+vec3(t*0.05)));
+  // (uBass = corpo continuo dell'808, uBoom = colpo: tutti e due toccano la forma solo un po', così resta proporzionata)
+  float n=snoise(p*0.75+vec3(uSeed,t*0.16,t*0.11))*(0.2+uBass*0.05+uBoom*0.09);
+  n+=uBoom*0.07*(0.6+0.4*snoise(p*0.5+vec3(t*0.05)));
   // MEDI: pieghe radiali tipo metallo fuso (come nella bozza)
   float ang=atan(p.z,p.x);
   float fold=sin(ang*5.0+p.y*2.2+t*0.7+snoise(p*0.7+vec3(t*0.08))*2.4);
@@ -57,7 +57,7 @@ float disp(vec3 p){
   n+=(pow(sp,6.0)*2.3+pow(sp2,8.0)*1.4)*uHigh;
   // SCOPPIO: onda d'urto che vibra sulla superficie quando entra il basso
   float ring=sin(dot(p,vec3(0.6,0.8,0.0))*18.0-uVib*1.0)*0.5+sin(dot(p,vec3(-0.7,0.1,0.7))*15.0+uVib*1.2)*0.5;
-  n+=ring*uBoom*0.06;
+  n+=ring*uBoom*0.03;
   // onde d'urto dei colpi
   for (int i = 0; i < 4; i++) n += ripple(p0, uRip[i], uRipAmp[i]);
   // MAGNETE: il liquido si allunga verso il puntatore
@@ -212,7 +212,7 @@ export class LiquidSphere {
     dir.applyQuaternion(this.mesh.quaternion.clone().invert());   // da mondo a sfera
     const k = this.rip++ % 4;
     this.uniforms.uRip.value[k].set(dir.x, dir.y, dir.z, 0);
-    this.uniforms.uRipAmp.value[k] = Math.min(1.25, strength);
+    this.uniforms.uRipAmp.value[k] = Math.min(0.6, strength);
   }
 
   // ENTRATA: la sfera nasce da schegge cromate e si ricompatta come una goccia
@@ -244,7 +244,7 @@ export class LiquidSphere {
     const u = this.uniforms;
     const calm = this.calm ? 0.35 : 1;
     // il tempo accelera con l'energia: il liquido "corre" sul beat
-    u.uTime.value += dt * (0.6 + bass * 0.9 + mid * 1.1 + this.boom * 1.6);
+    u.uTime.value += dt * (0.6 + bass * 0.35 + mid * 1.1 + this.boom * 0.8);
     u.uBass.value += (bass - u.uBass.value) * (bass > u.uBass.value ? 0.5 : 0.12);
     u.uMid.value += (mid - u.uMid.value) * 0.3;
     // gli aculei scattano fuori subito e rientrano più lentamente
@@ -262,14 +262,14 @@ export class LiquidSphere {
       this.pulseFrom = this.boom;
       this.pulseS = Math.max(kick, this.boom);
       this.pulseT = 0;
-      this.spin += kick * 2.4 * (Math.random() < 0.5 ? -1 : 1);
-      this.shock(kick * 1.15);
+      this.spin += kick * 1.3 * (Math.random() < 0.5 ? -1 : 1);
+      this.shock(kick * 0.5);
     }
     // il colpo in corso è più forte di quanto sembrava all'inizio: alza l'impulso senza ripartire da capo
     const grow = (this.levels.grow || 0) * calm;
     if (grow > this.pulseS && this.pulseT >= 0 && this.pulseT < 0.09) {
       this.pulseS = grow;
-      this.uniforms.uRipAmp.value[(this.rip + 3) % 4] = Math.min(1.25, grow * 1.15);   // anche l'onda d'urto
+      this.uniforms.uRipAmp.value[(this.rip + 3) % 4] = Math.min(0.6, grow * 0.5);   // anche l'onda d'urto
     }
     if (this.pulseT >= 0) {
       this.pulseT += dt;
@@ -287,7 +287,7 @@ export class LiquidSphere {
     }
     // a riposo torna sempre alla taglia base: si gonfia solo per i colpi
     // la taglia insegue: base + corpo dei bassi + impulso del colpo (molla un po' elastica, sempre uguale)
-    const target = 0.84 + u.uBass.value * 0.06 + this.boom * 0.26 * calm;
+    const target = 0.84 + u.uBass.value * 0.025 + this.boom * 0.13 * calm;
     this.vel += ((target - this.size) * 260 - this.vel * 18) * dt;
     this.size += this.vel * dt;
     u.uBoom.value = this.boom;
@@ -314,10 +314,10 @@ export class LiquidSphere {
     this.mesh.rotation.z += ((-this.pointer.x * 0.3 + this.spin * 0.08) - this.mesh.rotation.z) * 0.05;
 
     // telecamera: piccolo "pugno" in avanti e scossone a ogni colpo
-    const shake = this.boom * 0.05 * calm;
+    const shake = this.boom * 0.025 * calm;
     this.camera.position.x = (Math.random() - 0.5) * shake;
     this.camera.position.y = (Math.random() - 0.5) * shake;
-    this.camera.position.z = this.baseZ * (1 - this.boom * 0.07 * calm);
+    this.camera.position.z = this.baseZ * (1 - this.boom * 0.04 * calm);
     this.renderer.render(this.scene, this.camera);
   }
 }
