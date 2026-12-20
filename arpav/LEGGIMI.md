@@ -17,6 +17,20 @@ dal WMS di ARPAV, perché le immagini non hanno bisogno di CORS.
 Se modifichi l'interfaccia in locale, ricopia `web/index.html`, `web/style.css` e `web/app.js` qui,
 tenendo il blocco `REMOTE_PROXY` / `resolveApi()` in cima ad `app.js`.
 
+## Scheda «Oggi»
+
+`ambiente.js` e `ambiente.css` aggiungono la scheda **Oggi** con dati aperti ARPAV (CC BY 4.0):
+
+- **sulla mappa**: previsioni per le 18 zone del bollettino (posizione delle zone indicativa),
+  qualità dell'aria (PM10 giornaliero o ozono orario), livelli dei fiumi con le soglie di guardia,
+  pollini; clic su un simbolo per grafico e dettagli;
+- **nella barra laterale**: avviso e bollettino meteo, bollettino neve e valanghe delle Dolomiti,
+  serie storiche PM10 / PM2.5 dal 2002 per stazione.
+
+Questi feed passano sempre dal proxy Supabase (percorso `/ext/<host>/...`), anche in locale con
+`server.py`, che inoltra solo l'API clima. Gli indirizzi ammessi sono nella lista `EXT_FEEDS`
+della funzione: per aggiungerne uno va aggiunto lì e la funzione va ripubblicata.
+
 ## Attivare il proxy (una volta sola)
 
 Il codice è in `supabase/functions/arpav-proxy/index.ts` e va pubblicato nel progetto Supabase
