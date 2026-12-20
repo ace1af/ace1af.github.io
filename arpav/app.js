@@ -377,7 +377,36 @@ function resolveCoverage(params) {
     return items[0];
   });
 }
+/* Risolve molte coverage "sorelle" (stessa selezione, cambiano solo alcuni parametri) con
+   UNA sola ricerca invece di una per combinazione. L'API restituisce al massimo 20 risultati
+   e la paginazione non funziona: se il gruppo è più grande si torna a resolveCoverage.
+   I risultati della ricerca contengono già indirizzo WMS e nomi dei layer, quindi per
+   GetFeatureInfo non serve leggere anche i dettagli della coverage. */
+const v30 = v => v === '30yr' ? 'thirty_year' : v;
+function resolveInGroup(params, varyKeys) {
+  const base = { ...params };
+  for (const k of varyKeys) delete base[k];
+  const key = 'grp:' + JSON.stringify(Object.entries(base).sort());
+  return once(key, async () => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(base)) q.append('possible_value', `${k}:${v}`);
+    q.set('limit', '50');
+    const j = await getJSON('/coverages/coverages?' + q);
+    const items = (j.items || []).filter(i => i.identifier.startsWith(base.archive + '-'));
+    const m = j.meta || {};
+    return { items, complete: !(m.total_filtered_records > (j.items || []).length) };
+  }).then(g => {
+    if (!g.complete) return resolveCoverage(params);
+    const want = Object.entries(params).filter(([k]) => k !== 'archive');
+    const hits = g.items.filter(it => want.every(([k, v]) => (it.possible_values || [])
+      .some(pv => pv.configuration_parameter_name === k && v30(pv.configuration_parameter_value) === v30(v))));
+    return hits.length === 1 ? hits[0] : resolveCoverage(params);
+  });
+}
 const coverageDetail = id => once('det:' + id, () => getJSON('/coverages/coverages/' + encodeURIComponent(id)));
+// Alcuni risultati della ricerca (es. storico decennale) non hanno i nomi dei layer WMS:
+// in quel caso servono i dettagli completi
+const withLayers = it => it.wms_main_layer_name ? it : coverageDetail(it.identifier);
 
 /* ------------------------------------------------------------------ */
 /* Interfaccia: controlli                                              */
@@ -553,9 +582,12 @@ async function updateCoverage() {
   map.closePopup();
   renderMapTitle();
   saveHash();
-  let cov;
+  let cov, capsP;
   try {
     const item = await resolveCoverage(paramsFor(S.mode));
+    // GetCapabilities parte subito (l'indirizzo WMS è già nel risultato della ricerca),
+    // in parallelo con i dettagli della coverage
+    capsP = capabilities(item).catch(() => null);
     cov = await coverageDetail(item.identifier);
   } catch (e) {
     if (tok !== S.tokens.cov) return;
@@ -565,18 +597,19 @@ async function updateCoverage() {
   if (tok !== S.tokens.cov) return;
   S.coverage = cov;
   renderInfo(cov); renderLegend(cov); renderLayerOpts();
+  // Il grafico non aspetta più che la mappa abbia finito di disegnarsi
+  if (S.point) runAnalysis();
 
   let times = [], def = null;
-  try {
-    const caps = await capabilities(cov);
+  const caps = await capsP;
+  if (caps) {
     const lay = caps[cov.wms_main_layer_name] || caps[valueLayer(cov)] || Object.values(caps)[0];
     if (lay) { times = lay.times; def = lay.def; }
-  } catch (_) {}
+  }
   if (tok !== S.tokens.cov) return;
   S.times = times;
   setupTimebar(def);
   await swapLayer(makeWms(cov, S.times[S.timeIdx]));
-  if (S.point) runAnalysis();
 }
 
 function refreshLayer() { if (S.coverage) swapLayer(makeWms(S.coverage, S.times[S.timeIdx])); }
@@ -614,11 +647,35 @@ async function togglePlay() {
   if (S.times.length < 2) return;
   S.playing = true; $('#timebar').classList.add('playing');
   if (S.timeIdx >= S.times.length - 1) S.timeIdx = -1;
-  while (S.playing) {
-    const next = S.timeIdx + 1;
-    if (next >= S.times.length) { stopPlay(); break; }
-    setTimeIdx(next, false);
-    await Promise.all([swapLayer(makeWms(S.coverage, S.times[S.timeIdx])), sleep(550)]);
+  // Il server ARPAV impiega 1,5–3 s a disegnare ogni pezzo di mappa: durante l'animazione
+  // i prossimi anni si caricano in anticipo, invisibili, mentre si guarda quello corrente.
+  const cov = S.coverage, AHEAD = 3, queue = new Map();
+  const preload = i => {
+    if (i >= S.times.length || queue.has(i)) return;
+    const l = makeWms(cov, S.times[i]);
+    l.setOpacity(0);
+    const ready = new Promise(r => { l.once('load', r); setTimeout(r, 8000); });
+    l.addTo(map);
+    queue.set(i, { l, ready });
+  };
+  try {
+    while (S.playing && S.coverage === cov) {
+      const next = S.timeIdx + 1;
+      if (next >= S.times.length) { stopPlay(); break; }
+      for (let k = 0; k < AHEAD; k++) preload(next + k);
+      const { l, ready } = queue.get(next);
+      queue.delete(next);
+      await Promise.all([ready, sleep(550)]);
+      if (!S.playing || S.coverage !== cov) { map.removeLayer(l); break; }
+      setTimeIdx(next, false);
+      const prev = wmsLayer;
+      wmsLayer = l;
+      l.setOpacity(S.opacity);
+      if (prev && prev !== l && map.hasLayer(prev)) map.removeLayer(prev);
+      $('#mapLoading').classList.add('hidden');
+    }
+  } finally {
+    for (const { l } of queue.values()) if (map.hasLayer(l)) map.removeLayer(l);
   }
 }
 function stopPlay() { S.playing = false; $('#timebar')?.classList.remove('playing'); }
@@ -778,17 +835,22 @@ async function analyzeForecastSeries(tok) {
   const prec = S.coverage?.data_precision ?? 1;
   const unit = S.coverage?.unit_italian || '';
 
-  const fetchScen = async sc => {
-    const cov = await resolveCoverage(paramsFor('forecast', { scenario: sc }));
+  // Con le fasce di incertezza l'API ARPAV impiega circa 3 volte tanto (~12 s contro ~4 s):
+  // si disegnano subito le serie senza incertezza e le fasce arrivano dopo.
+  const tsQuery = (sc, unc) => {
     const q = new URLSearchParams({ coords });
-    q.append('include_coverage_uncertainty', 'true');
+    if (unc) q.append('include_coverage_uncertainty', 'true');
     q.append('coverage_data_smoothing', 'NO_SMOOTHING');
     q.append('coverage_data_smoothing', 'MOVING_AVERAGE_11_YEARS');
     if (S.chartOpts.models && sc === sel.scenario) q.set('include_coverage_related_data', 'true');
+    return q;
+  };
+  const fetchScen = async (sc, unc) => {
+    const cov = await resolveCoverage(paramsFor('forecast', { scenario: sc }));
+    const q = tsQuery(sc, unc);
     const j = await once('ts:' + cov.identifier + q, () => getJSON(`/coverages/forecast-time-series/${encodeURIComponent(cov.identifier)}?${q}`));
     return { sc, series: parseSeries(j.series) };
   };
-
   const obsP = (async () => {
     if (meas !== 'absolute' || !S.chartOpts.obs) return null;
     const hcombo = S.combos.historical.find(c => c.climatological_variable === sel.variable && c.aggregation_period === 'annual' && c.measure === 'absolute');
@@ -802,9 +864,25 @@ async function analyzeForecastSeries(tok) {
     } catch (_) { return null; }
   })();
 
-  const results = await Promise.all(scens.map(fetchScen));
+  // Le due richieste partono insieme; se la versione completa è già in memoria si usa quella
+  const fullP = Promise.all(scens.map(sc => fetchScen(sc, true)));
+  let full = null;
+  fullP.then(r => { full = r; }, () => {});
+  const quickP = Promise.all(scens.map(sc => fetchScen(sc, false)));
+  let results;
+  try { results = await quickP; }
+  catch (e) {
+    if (e.status === 404 || e.status === 422) throw e;  // nessun dato nel punto: inutile aspettare
+    results = await fullP;  // altrimenti si aspetta la versione completa
+  }
   const obs = await obsP;
   if (tok !== S.tokens.ana) return;
+  if (full) { drawForecastSeries(full, obs, false); return; }
+  drawForecastSeries(results, obs, true);
+  fullP.then(r => { if (tok === S.tokens.ana && S.mode === 'forecast') drawForecastSeries(r, obs, false); })
+    .catch(() => { if (tok === S.tokens.ana) $('#chartLegend .lg-pending')?.remove(); });
+
+  function drawForecastSeries(results, obs, pendingUnc) {
   const model = sel.climatological_model;
 
   const datasets = [], legend = [];
@@ -850,6 +928,7 @@ async function analyzeForecastSeries(tok) {
   if (!datasets.length) throw Object.assign(new Error('nessun dato'), { status: 404 });
 
   drawLineChart(datasets, legend, { unit, prec, periods: true, anomaly: meas === 'anomaly' });
+  if (pendingUnc) $('#chartLegend').append(h('span', { class: 'lg lg-pending' }, h('span', { class: 'spinner' }), 'Carico le fasce di incertezza…'));
 
   // Riepilogo
   const isAnom = meas === 'anomaly';
@@ -878,6 +957,7 @@ async function analyzeForecastSeries(tok) {
     toggleEl('Singoli modelli', S.chartOpts.models, v => { S.chartOpts.models = v; runAnalysis(); }),
     meas === 'absolute' ? toggleEl('Osservazioni', S.chartOpts.obs, v => { S.chartOpts.obs = v; runAnalysis(); }) : null
   ].filter(Boolean));
+  }
 }
 
 /* ---------- anomalie trentennali: scenari × orizzonti ---------- */
@@ -892,8 +972,7 @@ async function analyzeForecastWindows(tok) {
     ? (op.climatological_model || []).filter(m => m !== 'model_ensemble') : [];
   const valueAt = async over => {
     try {
-      const item = await resolveCoverage(paramsFor('forecast', over));
-      const cov = await coverageDetail(item.identifier);
+      const cov = await withLayers(await resolveInGroup(paramsFor('forecast', over), ['time_window', 'climatological_model']));
       return await featureValue(cov, valueLayer(cov), pt.lat, pt.lon);
     } catch (_) { return null; }
   };
@@ -1025,8 +1104,8 @@ async function analyzeHistoricalPeriods(tok) {
   const [, meas] = sel.kind.split('|');
   const res = await Promise.all(vals.map(async val => {
     try {
-      const item = await resolveCoverage(paramsFor('historical', iterKey ? { [iterKey]: val } : {}));
-      const cov = await coverageDetail(item.identifier);
+      const params = paramsFor('historical', iterKey ? { [iterKey]: val } : {});
+      const cov = await withLayers(iterKey ? await resolveInGroup(params, [iterKey]) : await resolveCoverage(params));
       return { val, v: await featureValue(cov, valueLayer(cov), pt.lat, pt.lon), cov };
     } catch (_) { return { val, v: null }; }
   }));

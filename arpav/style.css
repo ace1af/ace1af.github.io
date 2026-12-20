@@ -269,3 +269,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
   .cards .card{min-width:200px}
   .legend{width:200px}
 }
+
+/* fasce di incertezza in arrivo (caricamento in due fasi) */
+.lg.lg-pending{cursor:default;border-style:dashed}
+.lg.lg-pending .spinner{width:10px;height:10px}
