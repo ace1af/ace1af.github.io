@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clima Nord-Est · Visualizzatore</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23ff6b4a'/%3E%3Cpath d='M16 2a14 14 0 0 0 0 28z' fill='%234ea1ff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" class="booting">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo"><span></span></div>
+      <div class="brand-text">
+        <b>Clima Nord-Est</b>
+        <small>Proiezioni e storico · ARPAV &amp; ARPA FVG</small>
+      </div>
+    </div>
+
+    <nav class="tabs" id="modeTabs" role="tablist">
+      <button data-mode="forecast" class="active" role="tab">Proiezioni</button>
+      <button data-mode="historical" role="tab">Storico</button>
+      <button data-mode="barometer" role="tab">Barometro</button>
+      <span class="tab-ink" id="tabInk"></span>
+    </nav>
+
+    <div class="search">
+      <svg viewBox="0 0 24 24" class="ico"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="text" placeholder="Cerca un comune…" autocomplete="off" spellcheck="false">
+      <kbd>/</kbd>
+      <div id="searchResults" class="dropdown"></div>
+    </div>
+  </header>
+
+  <aside class="sidebar" id="sidebar">
+    <div id="controls"></div>
+    <div id="indicatorInfo" class="info-card"></div>
+    <div id="layerOpts" class="layer-opts"></div>
+    <footer class="side-foot">
+      Dati: <a href="https://clima.arpa.veneto.it" target="_blank" rel="noopener">clima.arpa.veneto.it</a>
+      · le proiezioni sono scenari climatici, non previsioni meteo.
+    </footer>
+  </aside>
+
+  <main class="main" id="main">
+    <div id="mapWrap" class="map-wrap">
+      <div id="map"></div>
+      <div class="map-title" id="mapTitle"></div>
+      <div class="legend" id="legend"></div>
+      <div class="timebar hidden" id="timebar">
+        <button class="play" id="playBtn" title="Riproduci (spazio)">
+          <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5v14l11-7z"/></svg>
+          <svg viewBox="0 0 24 24" class="i-pause"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+        </button>
+        <div class="time-track">
+          <input type="range" id="timeSlider" min="0" max="0" value="0">
+          <div class="time-ticks" id="timeTicks"></div>
+        </div>
+        <div class="time-label" id="timeLabel">—</div>
+      </div>
+      <div class="map-loading hidden" id="mapLoading"><span></span> caricamento mappa</div>
+      <div class="hint" id="hint">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+        Clicca sulla mappa o cerca un comune per analizzare quel punto
+      </div>
+    </div>
+
+    <section class="panel collapsed" id="panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <div class="eyebrow" id="panelEyebrow"></div>
+          <h2 id="panelTitle">—</h2>
+        </div>
+        <div class="panel-btns">
+          <button class="icon-btn" id="csvBtn" title="Scarica i dati del grafico (CSV)">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3"/></svg><span>CSV</span>
+          </button>
+          <button class="icon-btn" id="pngBtn" title="Salva il grafico come immagine">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg><span>PNG</span>
+          </button>
+          <button class="icon-btn only-ico" id="collapseBtn" title="Riduci / espandi">
+            <svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>
+          </button>
+          <button class="icon-btn only-ico" id="closeBtn" title="Chiudi">
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="cards" id="cards"></div>
+        <div class="chart-area">
+          <div class="chart-top">
+            <div class="chart-legend" id="chartLegend"></div>
+            <div class="panel-actions" id="panelActions"></div>
+          </div>
+          <div class="stripes hidden" id="stripes"></div>
+          <div class="chart-box"><canvas id="chart"></canvas></div>
+          <div class="panel-state hidden" id="panelState"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="boot" id="boot">
+  <div class="boot-logo"><span></span></div>
+  <div class="boot-text">Carico gli indicatori climatici…</div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
