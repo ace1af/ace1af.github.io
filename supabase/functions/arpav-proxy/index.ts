@@ -53,8 +53,12 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const i = url.pathname.indexOf('/api/v2/');
   if (i < 0) return reply(404, 'application/json', '{"detail":"Usa /arpav-proxy/api/v2/..."}', origin);
-  const path = url.pathname.slice(i) + url.search;
-  if (path.includes('..')) return reply(400, 'application/json', '{"detail":"Percorso non valido"}', origin);
+  const pathname = url.pathname.slice(i);
+  // Solo il percorso, non la query: i grafici storici usano mann_kendall_datetime=../..
+  if (pathname.split('/').some((seg) => seg === '..' || seg.toLowerCase() === '%2e%2e')) {
+    return reply(400, 'application/json', '{"detail":"Percorso non valido"}', origin);
+  }
+  const path = pathname + url.search;
 
   const now = Date.now();
   const hit = cache.get(path);
