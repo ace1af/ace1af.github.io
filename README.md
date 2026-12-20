@@ -20,6 +20,8 @@ js/main.js            player, tracklist, voti, pannello admin, tema chiaro/scuro
 js/backend.js         collegamento a Supabase (login, voti, visibilità, upload)
 js/admin.js           pannello admin: carica brani, modifica, riordina, card in evidenza
 js/sphere.js          sfera liquida (shader)
+arpav/                visualizzatore clima ARPAV (vedi arpav/LEGGIMI.md)
+supabase/functions/arpav-proxy/  proxy CORS per l'API ARPAV, usato da arpav/
 supabase/schema.sql   tabelle e regole di sicurezza da incollare in Supabase
 supabase/002_admin.sql  aggiornamento: brani, ordine e card gestiti dal sito + storage per gli mp3
 assets/audio/         i file audio
