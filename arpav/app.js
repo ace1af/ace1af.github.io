@@ -404,6 +404,9 @@ function resolveInGroup(params, varyKeys) {
   });
 }
 const coverageDetail = id => once('det:' + id, () => getJSON('/coverages/coverages/' + encodeURIComponent(id)));
+// Alcuni risultati della ricerca (es. storico decennale) non hanno i nomi dei layer WMS:
+// in quel caso servono i dettagli completi
+const withLayers = it => it.wms_main_layer_name ? it : coverageDetail(it.identifier);
 
 /* ------------------------------------------------------------------ */
 /* Interfaccia: controlli                                              */
@@ -969,7 +972,7 @@ async function analyzeForecastWindows(tok) {
     ? (op.climatological_model || []).filter(m => m !== 'model_ensemble') : [];
   const valueAt = async over => {
     try {
-      const cov = await resolveInGroup(paramsFor('forecast', over), ['time_window', 'climatological_model']);
+      const cov = await withLayers(await resolveInGroup(paramsFor('forecast', over), ['time_window', 'climatological_model']));
       return await featureValue(cov, valueLayer(cov), pt.lat, pt.lon);
     } catch (_) { return null; }
   };
@@ -1102,7 +1105,7 @@ async function analyzeHistoricalPeriods(tok) {
   const res = await Promise.all(vals.map(async val => {
     try {
       const params = paramsFor('historical', iterKey ? { [iterKey]: val } : {});
-      const cov = iterKey ? await resolveInGroup(params, [iterKey]) : await resolveCoverage(params);
+      const cov = await withLayers(iterKey ? await resolveInGroup(params, [iterKey]) : await resolveCoverage(params));
       return { val, v: await featureValue(cov, valueLayer(cov), pt.lat, pt.lon), cov };
     } catch (_) { return { val, v: null }; }
   }));
