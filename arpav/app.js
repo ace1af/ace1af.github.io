@@ -385,6 +385,7 @@ const coverageDetail = id => once('det:' + id, () => getJSON('/coverages/coverag
 function renderControls() {
   const box = $('#controls');
   box.innerHTML = '';
+  if (S.mode === 'now') { renderNowControls(box); return; }
   if (S.mode === 'barometer') {
     box.append(h('div', { class: 'baro-intro' },
       h('h3', null, 'Barometro del clima'),
@@ -454,7 +455,7 @@ function renderControls() {
 
 function renderLayerOpts() {
   const box = $('#layerOpts'); box.innerHTML = '';
-  if (S.mode === 'barometer') return;
+  if (S.mode === 'barometer' || S.mode === 'now') return;
   const cov = S.coverage;
   box.append(h('div', { class: 'ctl-label' }, 'Mappa'));
   const op = h('input', { type: 'range', min: '0', max: '100', value: Math.round(S.opacity * 100) });
@@ -510,6 +511,7 @@ function renderLegend(cov) {
 function renderMapTitle() {
   const box = $('#mapTitle');
   if (S.mode === 'barometer') { box.innerHTML = ''; return; }
+  if (S.mode === 'now') return;
   const sel = S.sel[S.mode], combo = S.combo, op = combo.other_parameters || {};
   const tags = [h('span', null, kindLabel(...sel.kind.split('|')))];
   if (op.year_period) tags.push(h('span', null, label('year_period', sel.year_period)));
@@ -526,13 +528,22 @@ function renderMapTitle() {
 /* Flusso principale                                                   */
 /* ------------------------------------------------------------------ */
 function setMode(mode, initial = false) {
+  const prev = S.mode;
   S.mode = mode;
   stopPlay();
   document.querySelectorAll('#modeTabs button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
   moveInk();
   const main = $('#main');
   main.classList.toggle('full', mode === 'barometer');
+  main.classList.toggle('now', mode === 'now');
+  if (prev === 'now' && mode !== 'now') exitNow();   // ambiente.js
   renderControls();
+  if (mode === 'now') {                               // scheda «Ambiente oggi» (ambiente.js)
+    renderInfo(null); renderLayerOpts();
+    enterNow();
+    saveHash();
+    return;
+  }
   if (mode === 'barometer') {
     renderInfo(null); renderLayerOpts(); renderMapTitle();
     openPanel();
@@ -660,7 +671,7 @@ function nearestName(lat, lon) {
 }
 
 function setPoint(pt, { popup = false, fly = false } = {}) {
-  if (S.mode === 'barometer') return;
+  if (S.mode === 'barometer' || S.mode === 'now') return;
   S.point = { lat: pt.lat, lon: pt.lon, name: pt.name || nearestName(pt.lat, pt.lon) };
   const icon = L.divIcon({ className: '', html: '<div class="pin"><b></b><i></i></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
   if (!pointMarker) pointMarker = L.marker([pt.lat, pt.lon], { icon, zIndexOffset: 1000, interactive: false }).addTo(map);
@@ -1297,9 +1308,10 @@ function exportCSV() {
     chart.data.labels.forEach((l, i) => rows.push([l, ...dsets.map(d => d.data[i] ?? '')]));
   } else {
     const xs = [...new Set(dsets.flatMap(d => d.data.map(p => p.x)))].sort((a, b) => a - b);
-    rows = [['Anno', ...dsets.map(d => d.label)]];
+    const timeX = !!chart.$timeX;   // grafici con data e ora (scheda «Ambiente oggi»)
+    rows = [[timeX ? 'Data e ora' : 'Anno', ...dsets.map(d => d.label)]];
     const maps = dsets.map(d => new Map(d.data.map(p => [p.x, p.y])));
-    for (const x of xs) rows.push([x, ...maps.map(m => m.has(x) ? m.get(x) : '')]);
+    for (const x of xs) rows.push([timeX ? new Date(x).toLocaleString('it-IT') : x, ...maps.map(m => m.has(x) ? m.get(x) : '')]);
   }
   const csv = rows.map(r => r.map(v => typeof v === 'number' ? String(+v.toFixed(4)).replace('.', ',') : `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
   download(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), fileBase() + '.csv');
@@ -1318,6 +1330,7 @@ function download(blob, name) {
 }
 function fileBase() {
   if (S.mode === 'barometer') return 'barometro-clima';
+  if (S.mode === 'now') return (NOW.fileTag || 'ambiente').replace(/[^\p{L}\p{N}]+/gu, '-');
   const sel = S.sel[S.mode];
   const place = (S.point?.name || 'punto').replace(/^vicino a /, '').replace(/[^\p{L}\p{N}]+/gu, '-');
   return ['clima', S.mode === 'forecast' ? 'proiezioni' : 'storico', sel.variable, sel.kind.replace('|', '-'), sel.year_period, place].filter(Boolean).join('_');
@@ -1377,7 +1390,7 @@ function bindUI() {
   $('#playBtn').addEventListener('click', togglePlay);
   $('#csvBtn').addEventListener('click', exportCSV);
   $('#pngBtn').addEventListener('click', exportPNG);
-  $('#closeBtn').addEventListener('click', clearPoint);
+  $('#closeBtn').addEventListener('click', () => S.mode === 'now' ? closePanel() : clearPoint());
   $('#collapseBtn').addEventListener('click', () => {
     $('#panel').classList.toggle('mini');
     setTimeout(() => { map.invalidateSize(); chart?.resize(); }, 380);
@@ -1386,10 +1399,11 @@ function bindUI() {
   document.addEventListener('keydown', e => {
     if (e.target.matches('input, select, textarea')) return;
     if (e.key === '/') { e.preventDefault(); $('#search').focus(); }
-    else if (e.key === ' ' && S.times.length > 1 && S.mode !== 'barometer') { e.preventDefault(); togglePlay(); }
-    else if (e.key === 'ArrowRight' && S.times.length > 1) { stopPlay(); setTimeIdx(S.timeIdx + 1); }
-    else if (e.key === 'ArrowLeft' && S.times.length > 1) { stopPlay(); setTimeIdx(S.timeIdx - 1); }
+    else if (e.key === ' ' && S.times.length > 1 && S.mode !== 'barometer' && S.mode !== 'now') { e.preventDefault(); togglePlay(); }
+    else if (e.key === 'ArrowRight' && S.times.length > 1 && S.mode !== 'now') { stopPlay(); setTimeIdx(S.timeIdx + 1); }
+    else if (e.key === 'ArrowLeft' && S.times.length > 1 && S.mode !== 'now') { stopPlay(); setTimeIdx(S.timeIdx - 1); }
     else if (e.key === 'Escape' && S.point) clearPoint();
+    else if (e.key === 'Escape' && S.mode === 'now') closePanel();
   });
   window.addEventListener('resize', debounce(() => map.invalidateSize(), 150));
 }
@@ -1397,7 +1411,8 @@ function bindUI() {
 const saveHash = debounce(() => {
   const p = new URLSearchParams();
   p.set('m', S.mode);
-  if (S.mode !== 'barometer') {
+  if (S.mode === 'now') nowSaveHash(p);
+  else if (S.mode !== 'barometer') {
     const sel = S.sel[S.mode];
     for (const [k, v] of Object.entries(sel)) if (v != null) p.set(k, v);
     if (S.times.length > 1) p.set('y', yearOf(S.times[S.timeIdx]));
@@ -1409,8 +1424,9 @@ const saveHash = debounce(() => {
 function restoreFromHash() {
   const p = new URLSearchParams(location.hash.slice(1));
   const m = p.get('m');
-  if (['forecast', 'historical', 'barometer'].includes(m)) S.mode = m;
-  if (S.mode !== 'barometer') {
+  if (['forecast', 'historical', 'barometer', 'now'].includes(m)) S.mode = m;
+  if (S.mode === 'now') nowRestore(p);
+  else if (S.mode !== 'barometer') {
     const sel = S.sel[S.mode];
     for (const k of ['variable', 'kind', 'scenario', 'time_window', 'year_period', 'climatological_model', 'reference_period', 'decade']) if (p.get(k)) sel[k] = p.get(k);
     if (p.get('y')) S._wantYear = +p.get('y');
