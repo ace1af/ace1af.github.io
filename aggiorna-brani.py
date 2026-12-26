@@ -103,6 +103,7 @@ def main():
             'year': id3_year(p) or datetime.date.fromtimestamp(os.path.getmtime(p)).year,
             'dur': duration(p),
             'tag': 'BEAT',
+            'repo': True,   # il sito lo mostra anche se non è ancora nel database
         })
     new.sort(key=lambda t: (-t['year'], t['title']))
     for t in kept:  # completa le durate mancanti se ora è possibile

@@ -28,6 +28,7 @@ $$('[data-action="theme"]').forEach((b) => b.addEventListener('click', (e) => {
 
 /* ───────────── stato ───────────── */
 let ALL = await loadTracks();               // tutti i brani: da data/tracks.json, poi dal database se c'è
+const REPO = ALL.filter((t) => t.repo);     // brani aggiunti dal repository: compaiono anche se il database non li ha ancora
 const state = {
   session: null,                            // utente collegato (Supabase)
   admin: false,
@@ -330,10 +331,25 @@ async function refreshData() {
     soft(backend.api.featured()),
   ]);
   Object.assign(state, { vis, avg, admin, mine, cms: rows !== null, featured: featured || [] });
-  if (rows?.length) setTracks(rows.map(fromRow));
+  if (rows?.length) setTracks(await withRepoTracks(rows, admin));
   render();
   paintAccount();
   if (admin && state.cms) loadAdmin();
+}
+
+// Unisce ai brani del database quelli nuovi del repository ("repo": true in data/tracks.json), in cima.
+// Quando entra l'admin vengono anche salvati nel database: da lì in poi si modificano e riordinano come gli altri.
+// Un brano nascosto e assente dal database è stato eliminato (o è nascosto a chi guarda): non va rimesso.
+async function withRepoTracks(rows, admin) {
+  const known = new Set(rows.map((r) => r.id));
+  const extra = REPO.filter((t) => !known.has(t.id) && isVisible(t.id));
+  if (admin && extra.length) {
+    const first = Math.min(...rows.map((r) => r.position)) - extra.length;
+    await Promise.all(extra.map((t, i) => backend.api.addTrack({
+      id: t.id, title: t.title, year: t.year, tag: t.tag, dur: t.dur || null, src: `assets/audio/${t.file}`, position: first + i,
+    }).catch((err) => console.warn('Brano del repository non salvato nel database', t.id, err))));
+  }
+  return [...extra, ...rows.map(fromRow)];
 }
 
 // sostituisce l'elenco dei brani mantenendo le durate già lette
@@ -351,6 +367,7 @@ function loadAdmin() {
     get all() { return ALL; },
     setTracks, byId: (id) => ALL.find((t) => t.id === id),
     reload: () => refreshData(),
+    isRepo: (id) => REPO.some((t) => t.id === id),
   })).catch((err) => { adminLoaded = null; console.warn('Pannello admin non caricato', err); });
 }
 
