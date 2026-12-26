@@ -102,7 +102,10 @@ Entra con il tuo account admin: nella sezione Player compare la barra arancione.
   lo stile (CARTA, CROMO, NERO, ARANCIO, LINEE). ↺ AUTO rimette il testo automatico con i voti.
 
 Da quando lanci l'aggiornamento 002, l'elenco dei brani lo legge il sito dal database (e lo modifichi
-dal pannello): `data/tracks.json` resta solo come riserva se Supabase non risponde.
+dal pannello). `data/tracks.json` fa da riserva se Supabase non risponde, e in più i brani con
+`"repo": true` (quelli nuovi aggiunti da `aggiorna-brani.py`) compaiono in cima alla tracklist anche se
+il database non li ha: niente SQL da lanciare. La prima volta che entri come admin vengono salvati nel
+database, e da lì li modifichi, riordini o elimini dal pannello come tutti gli altri.
 
 ## Clash Tracker (`/clash`)
 

@@ -229,6 +229,7 @@ function openTrackEditor(id) {
     if (!del.classList.contains('armed')) { del.classList.add('armed'); del.textContent = 'SICURO? CLICCA ANCORA'; return; }
     try {
       await ctx.api.deleteTrack(id, t.src);
+      if (ctx.isRepo?.(id)) await ctx.api.setVisible(id, false);   // è anche in data/tracks.json: così non ricompare
       d.close();
       toast(`${t.title} ELIMINATO`);
       await ctx.reload();
